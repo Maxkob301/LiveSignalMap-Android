@@ -1,30 +1,28 @@
-package com.livesignalmap.mobile.data.speedtest.ndt7
+package com.livesignalmap.mobile.data.speedtest.ndt7.download
 
+import com.livesignalmap.mobile.data.speedtest.ndt7.MonotonicClock
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.ByteString.Companion.toByteString
 import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
+import org.junit.Assert
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
-import okhttp3.mockwebserver.SocketPolicy
-import org.junit.Assert.assertTrue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.async
+import java.util.concurrent.atomic.AtomicInteger
 
 class Ndt7DownloadMeasurementTest {
 
@@ -71,23 +69,23 @@ class Ndt7DownloadMeasurementTest {
 
         val result = downloadClient.measure(downloadUrl())
 
-        assertEquals(
+        Assert.assertEquals(
             1_000_000L,
             result.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             1_000_000L,
             result.elapsedTimeMicros
         )
 
-        assertEquals(
+        Assert.assertEquals(
             8.0,
             result.downloadMbps,
             0.000001
         )
 
-        assertEquals(
+        Assert.assertEquals(
             18.0,
             requireNotNull(result.latencyMs),
             0.000001
@@ -106,12 +104,12 @@ class Ndt7DownloadMeasurementTest {
 
         val result = downloadClient.measure(downloadUrl())
 
-        assertEquals(
+        Assert.assertEquals(
             1_000_000L,
             result.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             8.0,
             result.downloadMbps,
             0.000001
@@ -126,13 +124,13 @@ class Ndt7DownloadMeasurementTest {
 
         val result = downloadClient.measure(downloadUrl())
 
-        assertEquals(
+        Assert.assertEquals(
             8.0,
             result.downloadMbps,
             0.000001
         )
 
-        assertNull(result.latencyMs)
+        Assert.assertNull(result.latencyMs)
     }
 
     @Test
@@ -148,7 +146,7 @@ class Ndt7DownloadMeasurementTest {
 
         val result = downloadClient.measure(downloadUrl())
 
-        assertEquals(
+        Assert.assertEquals(
             16.0,
             requireNotNull(result.latencyMs),
             0.000001
@@ -164,7 +162,7 @@ class Ndt7DownloadMeasurementTest {
             )
         )
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             runBlocking {
@@ -172,7 +170,7 @@ class Ndt7DownloadMeasurementTest {
             }
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "Invalid NDT7 measurement message",
             exception.message
         )
@@ -184,7 +182,7 @@ class Ndt7DownloadMeasurementTest {
             binaryMessages = emptyList()
         )
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             runBlocking {
@@ -192,7 +190,7 @@ class Ndt7DownloadMeasurementTest {
             }
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "No download data received",
             exception.message
         )
@@ -205,7 +203,7 @@ class Ndt7DownloadMeasurementTest {
             closeCode = 1011
         )
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             runBlocking {
@@ -213,7 +211,7 @@ class Ndt7DownloadMeasurementTest {
             }
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "NDT7 download closed unexpectedly",
             exception.message
         )
@@ -281,7 +279,7 @@ class Ndt7DownloadMeasurementTest {
                 .setSocketPolicy(SocketPolicy.NO_RESPONSE)
         )
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             runBlocking {
@@ -289,7 +287,7 @@ class Ndt7DownloadMeasurementTest {
             }
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "NDT7 download connection timed out",
             exception.message
         )
@@ -323,7 +321,7 @@ class Ndt7DownloadMeasurementTest {
                 )
         )
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             runBlocking {
@@ -331,7 +329,7 @@ class Ndt7DownloadMeasurementTest {
             }
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "NDT7 download measurement timed out",
             exception.message
         )
@@ -366,7 +364,7 @@ class Ndt7DownloadMeasurementTest {
                     )
                 )
 
-                assertEquals(
+                Assert.assertEquals(
                     1,
                     httpClient.dispatcher.runningCallsCount()
                 )
@@ -375,9 +373,9 @@ class Ndt7DownloadMeasurementTest {
                     job.cancelAndJoin()
                 }
 
-                assertTrue(job.isCancelled)
+                Assert.assertTrue(job.isCancelled)
 
-                assertTrue(
+                Assert.assertTrue(
                     "Network call must finish after cancellation",
                     idleLatch.await(
                         5,
@@ -385,7 +383,7 @@ class Ndt7DownloadMeasurementTest {
                     )
                 )
 
-                assertEquals(
+                Assert.assertEquals(
                     0,
                     httpClient.dispatcher.runningCallsCount()
                 )
@@ -448,7 +446,7 @@ class Ndt7DownloadMeasurementTest {
             }
 
             try {
-                assertTrue(
+                Assert.assertTrue(
                     "WebSocket must be opened",
                     connectionOpened.await(
                         5,
@@ -456,15 +454,15 @@ class Ndt7DownloadMeasurementTest {
                     )
                 )
 
-                assertTrue(job.isActive)
+                Assert.assertTrue(job.isActive)
 
                 withTimeout(5_000L) {
                     job.cancelAndJoin()
                 }
 
-                assertTrue(job.isCancelled)
+                Assert.assertTrue(job.isCancelled)
 
-                assertTrue(
+                Assert.assertTrue(
                     "Server must detect connection termination",
                     connectionTerminated.await(
                         5,
@@ -484,7 +482,7 @@ class Ndt7DownloadMeasurementTest {
             textMessages = listOf(oversizedMessage)
         )
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             runBlocking {
@@ -492,7 +490,7 @@ class Ndt7DownloadMeasurementTest {
             }
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "NDT7 measurement message is too large",
             exception.message
         )
@@ -516,13 +514,13 @@ class Ndt7DownloadMeasurementTest {
             val result =
                 downloadClient.measure(downloadUrl())
 
-            assertEquals(
+            Assert.assertEquals(
                 8.0,
                 result.downloadMbps,
                 0.000001
             )
 
-            assertEquals(
+            Assert.assertEquals(
                 18.0,
                 requireNotNull(result.latencyMs),
                 0.000001
@@ -547,37 +545,37 @@ class Ndt7DownloadMeasurementTest {
         val secondResult =
             downloadClient.measure(downloadUrl())
 
-        assertEquals(
+        Assert.assertEquals(
             1_000_000L,
             firstResult.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             500_000L,
             secondResult.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             8.0,
             firstResult.downloadMbps,
             0.000001
         )
 
-        assertEquals(
+        Assert.assertEquals(
             4.0,
             secondResult.downloadMbps,
             0.000001
         )
 
-        assertEquals(
+        Assert.assertEquals(
             18.0,
             requireNotNull(firstResult.latencyMs),
             0.000001
         )
 
-        assertNull(secondResult.latencyMs)
+        Assert.assertNull(secondResult.latencyMs)
 
-        assertEquals(2, mockWebServer.requestCount)
+        Assert.assertEquals(2, mockWebServer.requestCount)
     }
 
     @Test
@@ -613,33 +611,33 @@ class Ndt7DownloadMeasurementTest {
             second.await()
         ).sortedBy { it.receivedBytes }
 
-        assertEquals(
+        Assert.assertEquals(
             500_000L,
             results[0].receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             1_000_000L,
             results[1].receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             32.0,
             requireNotNull(results[0].latencyMs),
             0.000001
         )
 
-        assertEquals(
+        Assert.assertEquals(
             18.0,
             requireNotNull(results[1].latencyMs),
             0.000001
         )
 
-        assertTrue(
+        Assert.assertTrue(
             results.all { it.downloadMbps > 0.0 }
         )
 
-        assertEquals(2, mockWebServer.requestCount)
+        Assert.assertEquals(2, mockWebServer.requestCount)
     }
 
     @Test
@@ -651,7 +649,7 @@ class Ndt7DownloadMeasurementTest {
                 )
         )
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             runBlocking {
@@ -659,7 +657,7 @@ class Ndt7DownloadMeasurementTest {
             }
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "NDT7 download WebSocket failed",
             exception.message
         )
@@ -674,18 +672,18 @@ class Ndt7DownloadMeasurementTest {
         val result =
             downloadClient.measure(downloadUrl())
 
-        assertEquals(
+        Assert.assertEquals(
             1_000_000L,
             result.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             8.0,
             result.downloadMbps,
             0.000001
         )
 
-        assertEquals(
+        Assert.assertEquals(
             18.0,
             requireNotNull(result.latencyMs),
             0.000001

@@ -1,10 +1,9 @@
-package com.livesignalmap.mobile.data.speedtest.ndt7
+package com.livesignalmap.mobile.data.speedtest.ndt7.download
 
+import com.livesignalmap.mobile.data.speedtest.ndt7.MonotonicClock
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7Measurement
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7TcpInfo
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
+import org.junit.Assert
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
@@ -31,9 +30,9 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertEquals(80.0, result.downloadMbps, 0.000001)
-        assertEquals(50_000_000L, result.receivedBytes)
-        assertEquals(5_000_000L, result.elapsedTimeMicros)
+        Assert.assertEquals(80.0, result.downloadMbps, 0.000001)
+        Assert.assertEquals(50_000_000L, result.receivedBytes)
+        Assert.assertEquals(5_000_000L, result.elapsedTimeMicros)
     }
 
     @Test
@@ -46,8 +45,8 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertEquals(50_000_000L, result.receivedBytes)
-        assertEquals(80.0, result.downloadMbps, 0.000001)
+        Assert.assertEquals(50_000_000L, result.receivedBytes)
+        Assert.assertEquals(80.0, result.downloadMbps, 0.000001)
     }
 
     @Test
@@ -59,12 +58,12 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertEquals(
+        Assert.assertEquals(
             4_294_967_294L,
             result.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             3435.9738352,
             result.downloadMbps,
             0.000001
@@ -80,13 +79,13 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertEquals(1_000_000L, result.receivedBytes)
-        assertEquals(8.0, result.downloadMbps, 0.000001)
+        Assert.assertEquals(1_000_000L, result.receivedBytes)
+        Assert.assertEquals(8.0, result.downloadMbps, 0.000001)
     }
 
     @Test
     fun negativeByteCountIsRejected() {
-        assertThrows(
+        Assert.assertThrows(
             IllegalArgumentException::class.java
         ) {
             accumulator.recordBytes(-1)
@@ -97,13 +96,13 @@ class Ndt7DownloadAccumulatorTest {
     fun emptyMeasurementThrowsException() {
         clock.advanceMicros(5_000_000L)
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             accumulator.buildResult()
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "No download data received",
             exception.message
         )
@@ -113,13 +112,13 @@ class Ndt7DownloadAccumulatorTest {
     fun zeroDurationThrowsException() {
         accumulator.recordBytes(1_000_000)
 
-        val exception = assertThrows(
+        val exception = Assert.assertThrows(
             IOException::class.java
         ) {
             accumulator.buildResult()
         }
 
-        assertEquals(
+        Assert.assertEquals(
             "Invalid download measurement duration",
             exception.message
         )
@@ -133,7 +132,7 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertNull(result.latencyMs)
+        Assert.assertNull(result.latencyMs)
     }
 
     @Test
@@ -148,7 +147,7 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertEquals(
+        Assert.assertEquals(
             18.0,
             requireNotNull(result.latencyMs),
             0.000001
@@ -175,7 +174,7 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertEquals(
+        Assert.assertEquals(
             16.0,
             requireNotNull(result.latencyMs),
             0.000001
@@ -213,7 +212,7 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = accumulator.buildResult()
 
-        assertEquals(
+        Assert.assertEquals(
             18.0,
             requireNotNull(result.latencyMs),
             0.000001
@@ -238,29 +237,29 @@ class Ndt7DownloadAccumulatorTest {
         val firstResult = accumulator.buildResult()
         val secondResult = secondAccumulator.buildResult()
 
-        assertEquals(
+        Assert.assertEquals(
             10_000_000L,
             firstResult.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             5_000_000L,
             secondResult.receivedBytes
         )
 
-        assertEquals(
+        Assert.assertEquals(
             80.0,
             firstResult.downloadMbps,
             0.000001
         )
 
-        assertEquals(
+        Assert.assertEquals(
             40.0,
             secondResult.downloadMbps,
             0.000001
         )
 
-        assertNull(secondResult.latencyMs)
+        Assert.assertNull(secondResult.latencyMs)
     }
 
     @Test
@@ -276,12 +275,12 @@ class Ndt7DownloadAccumulatorTest {
 
         val result = newAccumulator.buildResult()
 
-        assertEquals(
+        Assert.assertEquals(
             5_000_000L,
             result.elapsedTimeMicros
         )
 
-        assertEquals(
+        Assert.assertEquals(
             80.0,
             result.downloadMbps,
             0.000001

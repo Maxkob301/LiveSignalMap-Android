@@ -1,4 +1,4 @@
-package com.livesignalmap.mobile.data.speedtest.ndt7
+package com.livesignalmap.mobile.data.speedtest.ndt7.upload
 
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -7,38 +7,37 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okio.ByteString.Companion.toByteString
+import okio.ByteString
 import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
+import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
-class Ndt7DownloadClientTest {
+class Ndt7UploadClientTest {
 
-    private lateinit var mockWebServer: MockWebServer
+    private lateinit var server: MockWebServer
     private lateinit var httpClient: OkHttpClient
-    private lateinit var downloadClient: Ndt7DownloadClient
+    private lateinit var uploadClient: Ndt7UploadClient
 
     @Before
     fun setUp() {
-        mockWebServer = MockWebServer()
-        mockWebServer.start()
+        server = MockWebServer()
+        server.start()
 
         httpClient = OkHttpClient.Builder()
             .build()
 
-        val clockCalls = AtomicInteger(0)
-
-        downloadClient = Ndt7DownloadClient(
+        uploadClient = Ndt7UploadClient(
             httpClient = httpClient,
-            clock = MonotonicClock {
-                clockCalls.getAndIncrement()
-                    .toLong() * 1_000_000_000L
-            }
+            sender = Ndt7UploadSender(
+                durationMillis = 2_000L,
+                payloadSizeBytes = 1024,
+                maxQueueSizeBytes = 4096L
+            ),
+            connectionTimeoutMillis = 3_000L,
+            measurementTimeoutMillis = 5_000L
         )
     }
 
@@ -47,36 +46,52 @@ class Ndt7DownloadClientTest {
         httpClient.dispatcher.cancelAll()
         httpClient.connectionPool.evictAll()
         httpClient.dispatcher.executorService.shutdown()
-        mockWebServer.shutdown()
+        server.shutdown()
     }
 
     @Test
     fun successfulWebSocketConnection() = runBlocking {
-        enqueueWebSocket()
+        enqueueWebSocketResponse()
 
-        val result = downloadClient.measure(downloadUrl())
+        val result = uploadClient.measure(uploadUrl())
 
-        assertEquals(1, mockWebServer.requestCount)
-        assertEquals(100_000L, result.receivedBytes)
+        assertEquals(
+            8.0,
+            result.uploadMbps,
+            0.000001
+        )
+
+        assertEquals(
+            18.0,
+            result.latencyMs!!,
+            0.000001
+        )
+
+        assertEquals(
+            1_000_000L,
+            result.receivedBytes
+        )
+
+        assertEquals(
+            1_000_000L,
+            result.elapsedTimeMicros
+        )
     }
 
     @Test
     fun requestContainsCorrectHeaders() = runBlocking {
-        enqueueWebSocket()
+        enqueueWebSocketResponse()
 
-        downloadClient.measure(downloadUrl())
+        uploadClient.measure(uploadUrl())
 
         val request = requireNotNull(
-            mockWebServer.takeRequest(
-                5,
-                TimeUnit.SECONDS
-            )
+            server.takeRequest(3, TimeUnit.SECONDS)
         )
 
         assertEquals("GET", request.method)
 
         assertEquals(
-            "/ndt/v7/download?access_token=test-token",
+            "/ndt/v7/upload?access_token=test-token",
             request.path
         )
 
@@ -90,21 +105,23 @@ class Ndt7DownloadClientTest {
             request.getHeader("User-Agent")
         )
 
-        assertEquals(
-            "websocket",
+        assertTrue(
             request.getHeader("Upgrade")
+                .equals("websocket", ignoreCase = true)
         )
     }
 
     @Test
     fun missingSubprotocolThrowsException() {
-        enqueueWebSocket(subprotocol = null)
+        enqueueWebSocketResponse(
+            subprotocol = null
+        )
 
         val exception = assertThrows(
             IOException::class.java
         ) {
             runBlocking {
-                downloadClient.measure(downloadUrl())
+                uploadClient.measure(uploadUrl())
             }
         }
 
@@ -116,15 +133,15 @@ class Ndt7DownloadClientTest {
 
     @Test
     fun incorrectSubprotocolThrowsException() {
-        enqueueWebSocket(
-            subprotocol = "incorrect.protocol"
+        enqueueWebSocketResponse(
+            subprotocol = "invalid.protocol"
         )
 
         val exception = assertThrows(
             IOException::class.java
         ) {
             runBlocking {
-                downloadClient.measure(downloadUrl())
+                uploadClient.measure(uploadUrl())
             }
         }
 
@@ -136,44 +153,59 @@ class Ndt7DownloadClientTest {
 
     @Test
     fun rejectedConnectionThrowsException() {
-        mockWebServer.enqueue(
+        server.enqueue(
             MockResponse()
                 .setResponseCode(403)
-                .setBody("Forbidden")
         )
 
         val exception = assertThrows(
             IOException::class.java
         ) {
             runBlocking {
-                downloadClient.measure(downloadUrl())
+                uploadClient.measure(uploadUrl())
             }
         }
 
         assertEquals(
-            "NDT7 download WebSocket failed",
+            "NDT7 upload WebSocket failed",
             exception.message
         )
     }
 
-    private fun downloadUrl(): String {
-        return mockWebServer
-            .url("/ndt/v7/download?access_token=test-token")
-            .toString()
-            .replaceFirst("http://", "ws://")
-    }
-
-    private fun enqueueWebSocket(
+    private fun enqueueWebSocketResponse(
         subprotocol: String? = SUBPROTOCOL
     ) {
         val listener = object : WebSocketListener() {
+
+            private var measurementSent = false
 
             override fun onOpen(
                 webSocket: WebSocket,
                 response: Response
             ) {
+                // Ожидаем бинарные данные от клиента.
+            }
+
+            override fun onMessage(
+                webSocket: WebSocket,
+                bytes: ByteString
+            ) {
+                if (measurementSent) return
+
+                measurementSent = true
+
                 webSocket.send(
-                    ByteArray(100_000).toByteString()
+                    """
+                    {
+                        "AppInfo": {
+                            "NumBytes": 1000000,
+                            "ElapsedTime": 1000000
+                        },
+                        "TCPInfo": {
+                            "MinRTT": 18000
+                        }
+                    }
+                    """.trimIndent()
                 )
 
                 webSocket.close(1000, null)
@@ -192,13 +224,20 @@ class Ndt7DownloadClientTest {
             .withWebSocketUpgrade(listener)
 
         if (subprotocol != null) {
-            response.setHeader(
+            response.addHeader(
                 "Sec-WebSocket-Protocol",
                 subprotocol
             )
         }
 
-        mockWebServer.enqueue(response)
+        server.enqueue(response)
+    }
+
+    private fun uploadUrl(): String {
+        return server
+            .url("/ndt/v7/upload?access_token=test-token")
+            .toString()
+            .replaceFirst("http://", "ws://")
     }
 
     private companion object {

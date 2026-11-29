@@ -1,9 +1,8 @@
-package com.livesignalmap.mobile.data.speedtest.ndt7
+package com.livesignalmap.mobile.data.speedtest.ndt7.metrics
 
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7AppInfo
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7TcpInfo
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert
 import org.junit.Test
 
 class Ndt7MetricsCalculatorTest {
@@ -15,7 +14,7 @@ class Ndt7MetricsCalculatorTest {
             elapsedTimeMicros = 5_000_000L
         )
 
-        assertEquals(80.0, requireNotNull(result), 0.000001)
+        Assert.assertEquals(80.0, requireNotNull(result), 0.000001)
     }
 
     @Test
@@ -25,7 +24,7 @@ class Ndt7MetricsCalculatorTest {
             elapsedTimeMicros = 1_000_000L
         )
 
-        assertEquals(0.8, requireNotNull(result), 0.000001)
+        Assert.assertEquals(0.8, requireNotNull(result), 0.000001)
     }
 
     @Test
@@ -35,7 +34,7 @@ class Ndt7MetricsCalculatorTest {
             elapsedTimeMicros = 1_000_000L
         )
 
-        assertEquals(0.0, requireNotNull(result), 0.000001)
+        Assert.assertEquals(0.0, requireNotNull(result), 0.000001)
     }
 
     @Test
@@ -45,7 +44,7 @@ class Ndt7MetricsCalculatorTest {
             elapsedTimeMicros = 1_000_000L
         )
 
-        assertNull(result)
+        Assert.assertNull(result)
     }
 
     @Test
@@ -55,7 +54,7 @@ class Ndt7MetricsCalculatorTest {
             elapsedTimeMicros = 0L
         )
 
-        assertNull(result)
+        Assert.assertNull(result)
     }
 
     @Test
@@ -65,7 +64,7 @@ class Ndt7MetricsCalculatorTest {
             elapsedTimeMicros = -100L
         )
 
-        assertNull(result)
+        Assert.assertNull(result)
     }
 
     @Test
@@ -75,7 +74,7 @@ class Ndt7MetricsCalculatorTest {
             elapsedTimeMicros = Long.MAX_VALUE
         )
 
-        assertEquals(8.0, requireNotNull(result), 0.000001)
+        Assert.assertEquals(8.0, requireNotNull(result), 0.000001)
     }
 
     @Test
@@ -88,7 +87,7 @@ class Ndt7MetricsCalculatorTest {
         val result =
             Ndt7MetricsCalculator.calculateSpeedMbps(appInfo)
 
-        assertEquals(80.0, requireNotNull(result), 0.000001)
+        Assert.assertEquals(80.0, requireNotNull(result), 0.000001)
     }
 
     @Test
@@ -96,7 +95,7 @@ class Ndt7MetricsCalculatorTest {
         val result =
             Ndt7MetricsCalculator.calculateSpeedMbps(null)
 
-        assertNull(result)
+        Assert.assertNull(result)
     }
 
     @Test
@@ -117,7 +116,7 @@ class Ndt7MetricsCalculatorTest {
         )
 
         for (appInfo in cases) {
-            assertNull(
+            Assert.assertNull(
                 Ndt7MetricsCalculator.calculateSpeedMbps(appInfo)
             )
         }
@@ -133,7 +132,7 @@ class Ndt7MetricsCalculatorTest {
         val result =
             Ndt7MetricsCalculator.calculateLatencyMs(tcpInfo)
 
-        assertEquals(18.0, requireNotNull(result), 0.000001)
+        Assert.assertEquals(18.0, requireNotNull(result), 0.000001)
     }
 
     @Test
@@ -146,7 +145,7 @@ class Ndt7MetricsCalculatorTest {
         val result =
             Ndt7MetricsCalculator.calculateLatencyMs(tcpInfo)
 
-        assertEquals(0.75, requireNotNull(result), 0.000001)
+        Assert.assertEquals(0.75, requireNotNull(result), 0.000001)
     }
 
     @Test
@@ -154,7 +153,7 @@ class Ndt7MetricsCalculatorTest {
         val result =
             Ndt7MetricsCalculator.calculateLatencyMs(null)
 
-        assertNull(result)
+        Assert.assertNull(result)
     }
 
     @Test
@@ -164,7 +163,7 @@ class Ndt7MetricsCalculatorTest {
             rttMicros = 24_000L
         )
 
-        assertNull(
+        Assert.assertNull(
             Ndt7MetricsCalculator.calculateLatencyMs(tcpInfo)
         )
     }
@@ -179,7 +178,7 @@ class Ndt7MetricsCalculatorTest {
                 rttMicros = 24_000L
             )
 
-            assertNull(
+            Assert.assertNull(
                 Ndt7MetricsCalculator.calculateLatencyMs(tcpInfo)
             )
         }

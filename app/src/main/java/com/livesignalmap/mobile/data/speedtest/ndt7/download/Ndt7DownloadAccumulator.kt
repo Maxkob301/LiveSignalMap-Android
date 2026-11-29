@@ -1,17 +1,19 @@
-package com.livesignalmap.mobile.data.speedtest.ndt7
+package com.livesignalmap.mobile.data.speedtest.ndt7.download
 
+import com.livesignalmap.mobile.data.speedtest.ndt7.MonotonicClock
+import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.MetricsCalculator
+import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.Ndt7MetricsCalculator
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7DownloadResult
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7Measurement
 import java.io.IOException
 
 internal class Ndt7DownloadAccumulator(
-    private val clock: MonotonicClock
+    private val clock: MonotonicClock,
+    private val metricsCalculator: MetricsCalculator =
+        Ndt7MetricsCalculator
 ) {
-
     private val startedAtNanos = clock.nowNanos()
-
     private var receivedBytes = 0L
-
     private var latencyMs: Double? = null
 
     fun recordBytes(byteCount: Int) {
@@ -22,12 +24,10 @@ internal class Ndt7DownloadAccumulator(
         receivedBytes += byteCount.toLong()
     }
 
-    fun recordMeasurement(
-        measurement: Ndt7Measurement
-    ) {
+    fun recordMeasurement(measurement: Ndt7Measurement) {
         val newLatency =
-            Ndt7MetricsCalculator.calculateLatencyMs(
-                measurement.tcpInfo
+            metricsCalculator.calculateLatencyFromMicros(
+                measurement.tcpInfo?.minRttMicros
             ) ?: return
 
         val currentLatency = latencyMs
@@ -44,15 +44,13 @@ internal class Ndt7DownloadAccumulator(
             (clock.nowNanos() - startedAtNanos) / 1000L
 
         if (receivedBytes == 0L) {
-            throw IOException(
-                "No download data received"
-            )
+            throw IOException("No download data received")
         }
 
         val downloadMbps =
-            Ndt7MetricsCalculator.calculateSpeedMbps(
-                numBytes = receivedBytes,
-                elapsedTimeMicros = elapsedTimeMicros
+            metricsCalculator.calculateSpeedMbps(
+                receivedBytes,
+                elapsedTimeMicros
             ) ?: throw IOException(
                 "Invalid download measurement duration"
             )

@@ -1,18 +1,19 @@
-package com.livesignalmap.mobile.data.speedtest.ndt7
+package com.livesignalmap.mobile.data.speedtest.ndt7.download
 
+import com.google.gson.Gson
+import com.google.gson.JsonParseException
+import com.livesignalmap.mobile.data.speedtest.ndt7.MonotonicClock
+import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7DownloadResult
+import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7Measurement
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import java.io.IOException
-import com.google.gson.Gson
-import com.google.gson.JsonParseException
-import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7DownloadResult
-import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7Measurement
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
+import java.io.IOException
 
 internal class Ndt7DownloadClient(
     private val httpClient: OkHttpClient,

@@ -1,4 +1,3 @@
-
 package com.livesignalmap.mobile.data.local.dao
 
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity

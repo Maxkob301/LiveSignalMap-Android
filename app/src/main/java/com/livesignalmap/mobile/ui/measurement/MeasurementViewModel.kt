@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ensureActive
 
 
+
 class MeasurementViewModel(
     private val repository: MeasurementRepository,
     private val speedTestService: SpeedTestService

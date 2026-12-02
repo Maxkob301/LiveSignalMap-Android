@@ -14,14 +14,16 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.IOException
+import java.util.logging.Logger
 
 internal class Ndt7DownloadClient(
     private val httpClient: OkHttpClient,
     private val clock: MonotonicClock = MonotonicClock.SYSTEM,
     private val connectionTimeoutMillis: Long = 10_000L,
-    private val measurementTimeoutMillis: Long = 15_000L,
+    private val measurementTimeoutMillis: Long = 30_000L,
     private val gson: Gson = Gson()
 ) {
+    private val logger = Logger.getLogger("NDT7")
 
     init {
         require(connectionTimeoutMillis > 0) {
@@ -83,6 +85,10 @@ internal class Ndt7DownloadClient(
 
             private var finalResult: Ndt7DownloadResult? = null
 
+            private var receivedBytes = 0L
+            private var binaryMessages = 0L
+            private var textMessages = 0L
+
             private fun fail(
                 webSocket: WebSocket,
                 exception: IOException
@@ -111,6 +117,8 @@ internal class Ndt7DownloadClient(
 
                 accumulator = Ndt7DownloadAccumulator(clock)
 
+                logger.info("Download WebSocket opened")
+
                 connection.complete(Unit)
             }
 
@@ -120,6 +128,16 @@ internal class Ndt7DownloadClient(
             ) {
                 if (result.isCompleted) return
 
+                receivedBytes += bytes.size.toLong()
+                binaryMessages++
+
+                if (binaryMessages == 1L || binaryMessages % 100L == 0L) {
+                    logger.info(
+                        "Download data: messages=$binaryMessages, " +
+                                "bytes=$receivedBytes"
+                    )
+                }
+
                 accumulator?.recordBytes(bytes.size)
             }
 
@@ -128,6 +146,15 @@ internal class Ndt7DownloadClient(
                 text: String
             ) {
                 if (result.isCompleted) return
+
+                textMessages++
+
+                logger.info(
+                    "Download statistics: " +
+                            "textMessages=$textMessages, " +
+                            "binaryMessages=$binaryMessages, " +
+                            "receivedBytes=$receivedBytes"
+                )
 
                 if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
                     fail(
@@ -164,6 +191,12 @@ internal class Ndt7DownloadClient(
                 code: Int,
                 reason: String
             ) {
+                logger.info(
+                    "Download onClosing: code=$code, " +
+                            "bytes=$receivedBytes, " +
+                            "binaryMessages=$binaryMessages, " +
+                            "textMessages=$textMessages"
+                )
                 if (result.isCompleted) return
 
                 if (code != 1000) {
@@ -194,6 +227,7 @@ internal class Ndt7DownloadClient(
                 code: Int,
                 reason: String
             ) {
+                logger.info("Download onClosed: code=$code")
                 val completedResult = finalResult
 
                 if (code == 1000 && completedResult != null) {
@@ -216,7 +250,9 @@ internal class Ndt7DownloadClient(
                 fail(
                     webSocket,
                     IOException(
-                        "NDT7 download WebSocket failed"
+                        "NDT7 download WebSocket failed" +
+                                (response?.let { ": HTTP ${it.code}" } ?: ""),
+                        t
                     )
                 )
             }

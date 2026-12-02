@@ -20,6 +20,8 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import com.google.gson.JsonParser
+import java.util.logging.Logger
 
 internal class Ndt7UploadClient(
     private val httpClient: OkHttpClient,
@@ -32,6 +34,7 @@ internal class Ndt7UploadClient(
     private val measurementTimeoutMillis: Long = 13_000L,
     private val gson: Gson = Gson()
 ) {
+    private val logger = Logger.getLogger("NDT7")
 
     init {
         require(connectionTimeoutMillis > 0) {
@@ -135,6 +138,8 @@ internal class Ndt7UploadClient(
 
             private var finalResult: Ndt7UploadResult? = null
 
+            private var textMessages = 0L
+
             private fun fail(
                 webSocket: WebSocket,
                 exception: IOException
@@ -161,6 +166,7 @@ internal class Ndt7UploadClient(
                     )
                     return
                 }
+                logger.info("Upload WebSocket opened")
 
                 connection.complete(Unit)
             }
@@ -188,24 +194,20 @@ internal class Ndt7UploadClient(
                 if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
                     fail(
                         webSocket,
-                        IOException(
-                            "NDT7 measurement message is too large"
-                        )
+                        IOException("NDT7 measurement message is too large")
                     )
                     return
                 }
 
+                textMessages++
+                logMeasurement(text)
+
                 val measurement = try {
-                    gson.fromJson(
-                        text,
-                        Ndt7Measurement::class.java
-                    )
+                    gson.fromJson(text, Ndt7Measurement::class.java)
                 } catch (e: JsonParseException) {
                     fail(
                         webSocket,
-                        IOException(
-                            "Invalid NDT7 measurement message"
-                        )
+                        IOException("Invalid NDT7 measurement message")
                     )
                     return
                 }
@@ -214,12 +216,15 @@ internal class Ndt7UploadClient(
                     accumulator.recordMeasurement(measurement)
                 }
             }
-
             override fun onClosing(
                 webSocket: WebSocket,
                 code: Int,
                 reason: String
             ) {
+                logger.info(
+                    "Upload onClosing: code=$code, " +
+                            "textMessages=$textMessages"
+                )
                 closing.set(true)
 
                 if (result.isCompleted) return
@@ -249,6 +254,7 @@ internal class Ndt7UploadClient(
                 code: Int,
                 reason: String
             ) {
+                logger.info("Upload onClosed: code=$code")
                 val completedResult = finalResult
 
                 if (code == 1000 && completedResult != null) {
@@ -271,9 +277,41 @@ internal class Ndt7UploadClient(
                 fail(
                     webSocket,
                     IOException(
-                        "NDT7 upload WebSocket failed"
+                        "NDT7 upload WebSocket failed" +
+                                (response?.let { ": HTTP ${it.code}" } ?: ""),
+                        t
                     )
                 )
+            }
+            private fun logMeasurement(text: String) {
+                try {
+                    val root = JsonParser.parseString(text).asJsonObject
+
+                    val appInfo = root.get("AppInfo")
+                        ?.takeIf { it.isJsonObject }
+                        ?.asJsonObject
+
+                    val tcpInfo = root.get("TCPInfo")
+                        ?.takeIf { it.isJsonObject }
+                        ?.asJsonObject
+
+                    logger.info(
+                        "Upload statistics: " +
+                                "message=$textMessages, " +
+                                "hasAppInfo=${appInfo != null}, " +
+                                "appBytes=${appInfo?.get("NumBytes")}, " +
+                                "appElapsedTime=${appInfo?.get("ElapsedTime")}, " +
+                                "hasTCPInfo=${tcpInfo != null}, " +
+                                "tcpBytesReceived=${tcpInfo?.get("BytesReceived")}, " +
+                                "tcpElapsedTime=${tcpInfo?.get("ElapsedTime")}, " +
+                                "minRTT=${tcpInfo?.get("MinRTT")}"
+                    )
+                } catch (e: RuntimeException) {
+                    logger.warning(
+                        "Upload statistics inspection failed: " +
+                                e.javaClass.simpleName
+                    )
+                }
             }
         }
     }

@@ -24,6 +24,10 @@ import okhttp3.mockwebserver.SocketPolicy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import java.util.concurrent.atomic.AtomicBoolean
+
 
 class Ndt7UploadMeasurementTest {
 
@@ -743,9 +747,11 @@ class Ndt7UploadMeasurementTest {
                 fail("Expected IOException")
             } catch (e: IOException) {
                 assertEquals(
-                    "NDT7 upload WebSocket failed",
+                    "NDT7 upload WebSocket failed: HTTP 503",
                     e.message
                 )
+
+                assertNotNull(e.cause)
             }
 
             enqueueMeasurement(
@@ -772,6 +778,55 @@ class Ndt7UploadMeasurementTest {
                 0.000001
             )
         }
+    @Test
+    fun completesUploadUsingTcpInfoWithoutAppInfo() = runBlocking {
+        val statistics = """
+        {
+            "TCPInfo": {
+                "BytesReceived": 6278962,
+                "ElapsedTime": 10000611,
+                "MinRTT": 53148
+            }
+        }
+    """.trimIndent()
+
+        val measurementSent = AtomicBoolean(false)
+
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(
+                object : WebSocketListener() {
+
+                    override fun onMessage(
+                        webSocket: WebSocket,
+                        bytes: ByteString
+                    ) {
+                        if (measurementSent.compareAndSet(false, true)) {
+                            webSocket.send(statistics)
+                            webSocket.close(1000, null)
+                        }
+                    }
+                }
+            ).setHeader(
+                "Sec-WebSocket-Protocol",
+                "net.measurementlab.ndt.v7"
+            )
+        )
+
+        val client = Ndt7UploadClient(
+            httpClient = OkHttpClient()
+        )
+
+        val result = client.measure(
+            server.url("/ndt/v7/upload").toString()
+        )
+
+        assertTrue(measurementSent.get())
+
+        assertEquals(5.0228627, result.uploadMbps, 0.0001)
+        assertEquals(53.148, requireNotNull(result.latencyMs), 0.001)
+        assertEquals(6278962L, result.receivedBytes)
+        assertEquals(10000611L, result.elapsedTimeMicros)
+    }
 
     private fun enqueueMeasurement(
         textMessages: List<String>,

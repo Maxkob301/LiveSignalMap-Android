@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.util.logging.Logger
 
 internal class Ndt7SpeedTestService(
     private val locateClient: Ndt7LocateClient,
@@ -16,6 +17,7 @@ internal class Ndt7SpeedTestService(
     private val maxServerAttempts: Int = 3,
     private val totalTimeoutMillis: Long = 90_000L
 ) : SpeedTestService {
+    private val logger = Logger.getLogger("NDT7")
 
     init {
         require(maxServerAttempts > 0) {
@@ -36,21 +38,34 @@ internal class Ndt7SpeedTestService(
     }
 
     private suspend fun measureWithFailover(): SpeedTestResult {
+        logger.info("Locate started")
+
         val servers = locateClient.locateServers()
+
+        logger.info("Locate completed: ${servers.size} servers")
 
         var lastException: IOException? = null
 
-        for (server in servers.take(maxServerAttempts)) {
+        for ((index, server) in servers.take(maxServerAttempts).withIndex()) {
             currentCoroutineContext().ensureActive()
 
             try {
+                logger.info(
+                    "Attempt ${index + 1}: Download started"
+                )
+
                 val downloadResult = downloadClient.measure(
                     server.downloadUrl
                 )
 
+                logger.info("Download completed")
+                logger.info("Upload started")
+
                 val uploadResult = uploadClient.measure(
                     server.uploadUrl
                 )
+
+                logger.info("Upload completed")
 
                 currentCoroutineContext().ensureActive()
 
@@ -65,6 +80,30 @@ internal class Ndt7SpeedTestService(
 
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
+
+                logger.warning(
+                    "Attempt ${index + 1} failed: " +
+                            e.message.orEmpty()
+                                .replace(
+                                    Regex("(?i)(wss?|https?)://\\S+"),
+                                    "[REDACTED_URL]"
+                                )
+                )
+
+                var cause = e.cause
+
+                while (cause != null) {
+                    logger.warning(
+                        "Cause: ${cause.javaClass.simpleName}: " +
+                                cause.message.orEmpty()
+                                    .replace(
+                                        Regex("(?i)(wss?|https?)://\\S+"),
+                                        "[REDACTED_URL]"
+                                    )
+                    )
+
+                    cause = cause.cause
+                }
 
                 lastException = e
             }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ensureActive
+import java.util.logging.Logger
 
 
 
@@ -60,10 +61,19 @@ class MeasurementViewModel(
                 throw e
 
             } catch (e: Exception) {
-                _speedTestState.value = SpeedTestState.Error(
-                    message = "Не удалось выполнить измерение"
-                )
-            }
+            Logger.getLogger("NDT7").warning(
+                "Measurement failed: ${e.javaClass.simpleName}: " +
+                        e.message.orEmpty()
+                            .replace(
+                                Regex("(?i)(wss?|https?)://\\S+"),
+                                "[REDACTED_URL]"
+                            )
+            )
+
+            _speedTestState.value = SpeedTestState.Error(
+                message = "Не удалось выполнить измерение"
+            )
+        }
         }
     }
 

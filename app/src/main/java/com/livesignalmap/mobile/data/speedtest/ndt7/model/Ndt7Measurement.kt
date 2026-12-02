@@ -23,5 +23,11 @@ internal data class Ndt7TcpInfo(
     val minRttMicros: Long?,
 
     @SerializedName("RTT")
-    val rttMicros: Long?
+    val rttMicros: Long?,
+
+    @SerializedName("BytesReceived")
+    val bytesReceived: Long? = null,
+
+    @SerializedName("ElapsedTime")
+    val elapsedTimeMicros: Long? = null
 )

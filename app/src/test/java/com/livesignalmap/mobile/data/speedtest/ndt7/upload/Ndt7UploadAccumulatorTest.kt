@@ -326,6 +326,187 @@ class Ndt7UploadAccumulatorTest {
         assertEquals(1_000_000L, result.elapsedTimeMicros)
     }
 
+    @Test
+    fun calculatesUploadFromTcpInfoWithoutAppInfo() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(
+                bytes = 6278962L,
+                elapsedTime = 10000611L,
+                minRtt = 53148L
+            )
+        )
+
+        val result = accumulator.buildResult()
+
+        assertEquals(5.0228627, result.uploadMbps, 0.0001)
+        assertEquals(53.148, requireNotNull(result.latencyMs), 0.001)
+        assertEquals(6278962L, result.receivedBytes)
+        assertEquals(10000611L, result.elapsedTimeMicros)
+    }
+
+    @Test
+    fun prefersAppInfoWhenBothSourcesAreValid() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            Ndt7Measurement(
+                appInfo = Ndt7AppInfo(
+                    elapsedTimeMicros = 1000000L,
+                    numBytes = 500000L
+                ),
+                tcpInfo = Ndt7TcpInfo(
+                    minRttMicros = null,
+                    rttMicros = null,
+                    bytesReceived = 1000000L,
+                    elapsedTimeMicros = 1000000L
+                )
+            )
+        )
+
+        val result = accumulator.buildResult()
+
+        assertEquals(4.0, result.uploadMbps, 0.0001)
+        assertEquals(500000L, result.receivedBytes)
+    }
+
+    @Test
+    fun fallsBackToTcpInfoWhenAppInfoHasZeroBytes() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            Ndt7Measurement(
+                appInfo = Ndt7AppInfo(
+                    elapsedTimeMicros = 1000000L,
+                    numBytes = 0L
+                ),
+                tcpInfo = Ndt7TcpInfo(
+                    minRttMicros = null,
+                    rttMicros = null,
+                    bytesReceived = 1000000L,
+                    elapsedTimeMicros = 1000000L
+                )
+            )
+        )
+
+        val result = accumulator.buildResult()
+
+        assertEquals(8.0, result.uploadMbps, 0.0001)
+        assertEquals(1000000L, result.receivedBytes)
+    }
+
+    @Test
+    fun ignoresInvalidTcpStatistics() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(1000000L, 1000000L)
+        )
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(-100L, 2000000L)
+        )
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(2000000L, -100L)
+        )
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(2000000L, 0L)
+        )
+
+        val result = accumulator.buildResult()
+
+        assertEquals(8.0, result.uploadMbps, 0.0001)
+        assertEquals(1000000L, result.receivedBytes)
+        assertEquals(1000000L, result.elapsedTimeMicros)
+    }
+
+    @Test
+    fun ignoresRegressingTcpByteCounter() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(1000000L, 1000000L)
+        )
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(500000L, 2000000L)
+        )
+
+        val result = accumulator.buildResult()
+
+        assertEquals(8.0, result.uploadMbps, 0.0001)
+        assertEquals(1000000L, result.receivedBytes)
+        assertEquals(1000000L, result.elapsedTimeMicros)
+    }
+
+    @Test
+    fun ignoresRegressingTcpElapsedTime() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(1000000L, 1000000L)
+        )
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(2000000L, 500000L)
+        )
+
+        val result = accumulator.buildResult()
+
+        assertEquals(8.0, result.uploadMbps, 0.0001)
+        assertEquals(1000000L, result.receivedBytes)
+        assertEquals(1000000L, result.elapsedTimeMicros)
+    }
+
+    @Test
+    fun usesLatestValidTcpSnapshot() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(1000000L, 1000000L, 60000L)
+        )
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(3000000L, 2000000L, 50000L)
+        )
+
+        accumulator.recordMeasurement(
+            tcpMeasurement(5000000L, 4000000L, 55000L)
+        )
+
+        val result = accumulator.buildResult()
+
+        assertEquals(10.0, result.uploadMbps, 0.0001)
+        assertEquals(50.0, requireNotNull(result.latencyMs), 0.001)
+        assertEquals(5000000L, result.receivedBytes)
+        assertEquals(4000000L, result.elapsedTimeMicros)
+    }
+
+    @Test(expected = IOException::class)
+    fun doesNotCombineIncompleteStatisticsFromDifferentSources() {
+        val accumulator = Ndt7UploadAccumulator()
+
+        accumulator.recordMeasurement(
+            Ndt7Measurement(
+                appInfo = Ndt7AppInfo(
+                    elapsedTimeMicros = null,
+                    numBytes = 1000000L
+                ),
+                tcpInfo = Ndt7TcpInfo(
+                    minRttMicros = null,
+                    rttMicros = null,
+                    bytesReceived = null,
+                    elapsedTimeMicros = 1000000L
+                )
+            )
+        )
+
+        accumulator.buildResult()
+    }
+
     private fun recordInitialStatistics() {
         accumulator.recordMeasurement(
             measurement(1_000_000L, 1_000_000L)
@@ -356,6 +537,21 @@ class Ndt7UploadAccumulatorTest {
                     rttMicros = null
                 )
             }
+        )
+    }
+    private fun tcpMeasurement(
+        bytes: Long?,
+        elapsedTime: Long?,
+        minRtt: Long? = null
+    ): Ndt7Measurement {
+        return Ndt7Measurement(
+            appInfo = null,
+            tcpInfo = Ndt7TcpInfo(
+                minRttMicros = minRtt,
+                rttMicros = null,
+                bytesReceived = bytes,
+                elapsedTimeMicros = elapsedTime
+            )
         )
     }
 }

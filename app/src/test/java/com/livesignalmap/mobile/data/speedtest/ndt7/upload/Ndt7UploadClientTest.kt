@@ -167,9 +167,11 @@ class Ndt7UploadClientTest {
         }
 
         assertEquals(
-            "NDT7 upload WebSocket failed",
+            "NDT7 upload WebSocket failed: HTTP 403",
             exception.message
         )
+
+        assertNotNull(exception.cause)
     }
 
     private fun enqueueWebSocketResponse(

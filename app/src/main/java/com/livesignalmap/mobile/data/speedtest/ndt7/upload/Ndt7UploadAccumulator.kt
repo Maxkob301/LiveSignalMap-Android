@@ -10,56 +10,88 @@ internal class Ndt7UploadAccumulator(
     private val metricsCalculator: MetricsCalculator =
         Ndt7MetricsCalculator
 ) {
-    private var receivedBytes = 0L
-    private var elapsedTimeMicros = 0L
+
+    private data class StatisticsSnapshot(
+        val numBytes: Long,
+        val elapsedTimeMicros: Long
+    )
+
+    private var appSnapshot: StatisticsSnapshot? = null
+    private var tcpSnapshot: StatisticsSnapshot? = null
     private var latencyMs: Double? = null
 
     fun recordMeasurement(measurement: Ndt7Measurement) {
-        recordAppInfo(measurement)
         recordLatency(measurement)
+
+        appSnapshot = updateSnapshot(
+            current = appSnapshot,
+            numBytes = measurement.appInfo?.numBytes,
+            elapsedTimeMicros =
+                measurement.appInfo?.elapsedTimeMicros
+        )
+
+        tcpSnapshot = updateSnapshot(
+            current = tcpSnapshot,
+            numBytes = measurement.tcpInfo?.bytesReceived,
+            elapsedTimeMicros =
+                measurement.tcpInfo?.elapsedTimeMicros
+        )
     }
 
-    private fun recordAppInfo(measurement: Ndt7Measurement) {
-        val appInfo = measurement.appInfo ?: return
-
-        val numBytes = appInfo.numBytes ?: return
-        val elapsedTime = appInfo.elapsedTimeMicros ?: return
-
-        if (numBytes < 0 || elapsedTime <= 0) return
-
-        if (elapsedTime < elapsedTimeMicros) return
-        if (numBytes < receivedBytes) return
-
-        receivedBytes = numBytes
-        elapsedTimeMicros = elapsedTime
-    }
-
-    private fun recordLatency(measurement: Ndt7Measurement) {
+    private fun recordLatency(
+        measurement: Ndt7Measurement
+    ) {
         val newLatency =
             metricsCalculator.calculateLatencyFromMicros(
                 measurement.tcpInfo?.minRttMicros
             ) ?: return
 
-        val currentLatency = latencyMs
+        latencyMs = latencyMs?.let {
+            minOf(it, newLatency)
+        } ?: newLatency
+    }
 
-        latencyMs = if (currentLatency == null) {
-            newLatency
-        } else {
-            minOf(currentLatency, newLatency)
+    private fun updateSnapshot(
+        current: StatisticsSnapshot?,
+        numBytes: Long?,
+        elapsedTimeMicros: Long?
+    ): StatisticsSnapshot? {
+
+        if (numBytes == null || elapsedTimeMicros == null) {
+            return current
         }
+
+        if (numBytes < 0 || elapsedTimeMicros <= 0) {
+            return current
+        }
+
+        if (current != null) {
+            if (numBytes < current.numBytes ||
+                elapsedTimeMicros < current.elapsedTimeMicros
+            ) {
+                return current
+            }
+        }
+
+        return StatisticsSnapshot(
+            numBytes = numBytes,
+            elapsedTimeMicros = elapsedTimeMicros
+        )
     }
 
     fun buildResult(): Ndt7UploadResult {
-        if (receivedBytes == 0L) {
-            throw IOException(
+
+        val snapshot = appSnapshot
+            ?.takeIf { it.numBytes > 0 }
+            ?: tcpSnapshot?.takeIf { it.numBytes > 0 }
+            ?: throw IOException(
                 "No upload data received by server"
             )
-        }
 
         val uploadMbps =
             metricsCalculator.calculateSpeedMbps(
-                receivedBytes,
-                elapsedTimeMicros
+                numBytes = snapshot.numBytes,
+                elapsedTimeMicros = snapshot.elapsedTimeMicros
             ) ?: throw IOException(
                 "Invalid upload measurement duration"
             )
@@ -67,8 +99,8 @@ internal class Ndt7UploadAccumulator(
         return Ndt7UploadResult(
             uploadMbps = uploadMbps,
             latencyMs = latencyMs,
-            receivedBytes = receivedBytes,
-            elapsedTimeMicros = elapsedTimeMicros
+            receivedBytes = snapshot.numBytes,
+            elapsedTimeMicros = snapshot.elapsedTimeMicros
         )
     }
 }

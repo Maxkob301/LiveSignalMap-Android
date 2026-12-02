@@ -151,9 +151,11 @@ class Ndt7DownloadClientTest {
         }
 
         Assert.assertEquals(
-            "NDT7 download WebSocket failed",
+            "NDT7 download WebSocket failed: HTTP 403",
             exception.message
         )
+
+        Assert.assertNotNull(exception.cause)
     }
 
     private fun downloadUrl(): String {

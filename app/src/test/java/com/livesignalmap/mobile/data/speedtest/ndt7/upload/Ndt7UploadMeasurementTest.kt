@@ -1,6 +1,15 @@
 package com.livesignalmap.mobile.data.speedtest.ndt7.upload
 
+import com.livesignalmap.mobile.data.network.FakeNetworkMonitor
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpClientFactory
+import com.livesignalmap.mobile.domain.exception.NetworkChangedException
+import com.livesignalmap.mobile.domain.model.NetworkState
+import com.livesignalmap.mobile.domain.service.MeasurementNetworkGuard
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -27,6 +36,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Handler
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 
 
 class Ndt7UploadMeasurementTest {
@@ -34,6 +46,93 @@ class Ndt7UploadMeasurementTest {
     private lateinit var server: MockWebServer
     private lateinit var httpClient: OkHttpClient
     private lateinit var uploadClient: Ndt7UploadClient
+
+    @Test
+    fun blockedWriterRecoversAtDeadlineAfterPeerClose() =
+        withBlockedWriter { client, _ ->
+            val result = client.measure(uploadUrl())
+
+            assertEquals(2_000_000L, result.receivedBytes)
+            assertEquals(1.6, result.uploadMbps, 0.000001)
+        }
+
+    @Test
+    fun callerCancellationAfterPeerCloseIsNotRecovered() =
+        withBlockedWriter { client, peerClose ->
+            val upload = async { client.measure(uploadUrl()) }
+            withTimeout(8_000L) { peerClose.await() }
+
+            upload.cancelAndJoin()
+
+            assertTrue(upload.isCancelled)
+        }
+
+    @Test
+    fun parentDeadlineAfterPeerCloseIsNotRecovered() =
+        withBlockedWriter { client, peerClose ->
+            val result = withTimeoutOrNull(7_000L) { client.measure(uploadUrl()) }
+
+            assertTrue(peerClose.isCompleted)
+            assertNull(result)
+        }
+
+    @Test
+    fun networkChangeAfterPeerCloseIsNotRecovered() =
+        withBlockedWriter { client, peerClose ->
+            val monitor = FakeNetworkMonitor()
+            val guard = MeasurementNetworkGuard(monitor)
+            val upload = async {
+                runCatching {
+                    guard.executeWhileStable(guard.captureInitialState()) {
+                        client.measure(uploadUrl())
+                    }
+                }
+            }
+            withTimeout(8_000L) { peerClose.await() }
+            monitor.updateState(NetworkState.DISCONNECTED)
+
+            assertTrue(upload.await().exceptionOrNull() is NetworkChangedException)
+        }
+
+    private fun withBlockedWriter(
+        check: suspend CoroutineScope.(Ndt7UploadClient, CompletableDeferred<Unit>) -> Unit
+    ) {
+        val peerClose = CompletableDeferred<Unit>()
+        val releaseServerReader = CountDownLatch(1)
+        val logger = Logger.getLogger("NDT7")
+        val handler = object : Handler() {
+            override fun publish(record: LogRecord) {
+                if (record.message.startsWith("Upload onClosing: code=1000,")) {
+                    peerClose.complete(Unit)
+                }
+            }
+
+            override fun flush() = Unit
+            override fun close() = Unit
+        }
+        val client = Ndt7HttpClientFactory.create()
+        logger.addHandler(handler)
+
+        try {
+            enqueueWebSocket(object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    Thread.sleep(1500L)
+                    webSocket.send(
+                        """{"TCPInfo":{"BytesReceived":2000000,"ElapsedTime":10000000,"MinRTT":40000}}"""
+                    )
+                    webSocket.close(1000, null)
+                    releaseServerReader.await(20, TimeUnit.SECONDS)
+                }
+            })
+            runBlocking { check(Ndt7UploadClient(client), peerClose) }
+        } finally {
+            releaseServerReader.countDown()
+            logger.removeHandler(handler)
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }
+    }
 
     @Before
     fun setUp() {

@@ -1,4 +1,3 @@
-
 package com.livesignalmap.mobile.ui.screens
 
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,7 +41,8 @@ fun MainScreen() {
     val measurementViewModel: MeasurementViewModel = viewModel(
         factory = MeasurementViewModel.factory(
             repository = application.measurementRepository,
-            speedTestService = application.speedTestService
+            speedTestService = application.speedTestService,
+            networkMonitor = application.networkMonitor
         )
     )
 

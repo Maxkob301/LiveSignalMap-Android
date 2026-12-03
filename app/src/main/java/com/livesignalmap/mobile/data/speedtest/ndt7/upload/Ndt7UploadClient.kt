@@ -2,15 +2,16 @@ package com.livesignalmap.mobile.data.speedtest.ndt7.upload
 
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
 import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.MetricsCalculator
 import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.Ndt7MetricsCalculator
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7Measurement
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7UploadResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,9 +20,9 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
-import com.google.gson.JsonParser
+import java.net.ProtocolException
 import java.util.logging.Logger
+import javax.net.ssl.SSLException
 
 internal class Ndt7UploadClient(
     private val httpClient: OkHttpClient,
@@ -49,10 +50,7 @@ internal class Ndt7UploadClient(
     suspend fun measure(url: String): Ndt7UploadResult =
         coroutineScope {
             val connection = CompletableDeferred<Unit>()
-            val result =
-                CompletableDeferred<Ndt7UploadResult>()
-
-            val closing = AtomicBoolean(false)
+            val completion = Completion()
 
             val request = Request.Builder()
                 .url(url)
@@ -62,8 +60,7 @@ internal class Ndt7UploadClient(
 
             val listener = createMeasurementListener(
                 connection = connection,
-                result = result,
-                closing = closing
+                completion = completion
             )
 
             val webSocket = httpClient.newWebSocket(
@@ -78,57 +75,46 @@ internal class Ndt7UploadClient(
                     "NDT7 upload connection timed out"
                 )
 
-                withTimeoutOrNull(measurementTimeoutMillis) {
-
-                    val senderJob = launch(Dispatchers.IO) {
-                        try {
-                            if (!closing.get()) {
-                                sender.send(webSocket)
-                            }
-
-                            if (
-                                closing.compareAndSet(
-                                    false,
-                                    true
-                                )
-                            ) {
-                                webSocket.close(1000, null)
-                            }
-                        } catch (e: IOException) {
-                            if (
-                                closing.compareAndSet(
-                                    false,
-                                    true
-                                )
-                            ) {
-                                result.completeExceptionally(e)
-                                webSocket.cancel()
-                            }
-                        }
-                    }
-
+                val senderJob = launch(Dispatchers.IO) {
                     try {
-                        result.await()
-                    } finally {
-                        senderJob.cancelAndJoin()
+                        if (!completion.isClosing()) {
+                            sender.send(webSocket)
+                        }
+                        if (completion.requestLocalClose()) {
+                            webSocket.close(1000, null)
+                        }
+                    } catch (exception: IOException) {
+                        completion.senderFailed(exception)
                     }
+                }
 
-                } ?: throw IOException(
-                    "NDT7 upload measurement timed out"
-                )
-
+                try {
+                    val finished = withTimeoutOrNull(measurementTimeoutMillis) {
+                        completion.await()
+                    }
+                    ensureActive()
+                    if (finished == null) {
+                        completion.deadlineReached()
+                    }
+                    ensureActive()
+                    val result = completion.result()
+                    if (completion.wasRecovered()) {
+                        logger.warning("Upload result recovered after incomplete WebSocket close")
+                    }
+                    result
+                } finally {
+                    senderJob.cancel()
+                }
             } finally {
-                closing.set(true)
                 webSocket.cancel()
                 connection.cancel()
-                result.cancel()
+                completion.cancel()
             }
         }
 
     private fun createMeasurementListener(
         connection: CompletableDeferred<Unit>,
-        result: CompletableDeferred<Ndt7UploadResult>,
-        closing: AtomicBoolean
+        completion: Completion
     ): WebSocketListener {
 
         return object : WebSocketListener() {
@@ -136,18 +122,11 @@ internal class Ndt7UploadClient(
             private val accumulator =
                 Ndt7UploadAccumulator(metricsCalculator)
 
-            private var finalResult: Ndt7UploadResult? = null
-
             private var textMessages = 0L
 
-            private fun fail(
-                webSocket: WebSocket,
-                exception: IOException
-            ) {
-                closing.set(true)
+            private fun fail(exception: IOException) {
+                completion.onFailure(exception, recoverable = false)
                 connection.completeExceptionally(exception)
-                result.completeExceptionally(exception)
-                webSocket.cancel()
             }
 
             override fun onOpen(
@@ -159,7 +138,6 @@ internal class Ndt7UploadClient(
 
                 if (selectedProtocol != SUBPROTOCOL) {
                     fail(
-                        webSocket,
                         IOException(
                             "Invalid NDT7 WebSocket subprotocol"
                         )
@@ -175,10 +153,9 @@ internal class Ndt7UploadClient(
                 webSocket: WebSocket,
                 bytes: ByteString
             ) {
-                if (result.isCompleted) return
+                if (completion.isFinished()) return
 
                 fail(
-                    webSocket,
                     IOException(
                         "Unexpected binary message during upload"
                     )
@@ -189,11 +166,10 @@ internal class Ndt7UploadClient(
                 webSocket: WebSocket,
                 text: String
             ) {
-                if (result.isCompleted) return
+                if (completion.isFinished()) return
 
                 if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
                     fail(
-                        webSocket,
                         IOException("NDT7 measurement message is too large")
                     )
                     return
@@ -206,7 +182,6 @@ internal class Ndt7UploadClient(
                     gson.fromJson(text, Ndt7Measurement::class.java)
                 } catch (e: JsonParseException) {
                     fail(
-                        webSocket,
                         IOException("Invalid NDT7 measurement message")
                     )
                     return
@@ -221,32 +196,14 @@ internal class Ndt7UploadClient(
                 code: Int,
                 reason: String
             ) {
+                completion.onClosing(code, accumulator::buildResult)
                 logger.info(
                     "Upload onClosing: code=$code, " +
                             "textMessages=$textMessages"
                 )
-                closing.set(true)
-
-                if (result.isCompleted) return
-
-                if (code != 1000) {
-                    fail(
-                        webSocket,
-                        IOException(
-                            "NDT7 upload closed unexpectedly"
-                        )
-                    )
-                    return
+                if (completion.hasPeerResult()) {
+                    webSocket.close(1000, null)
                 }
-
-                try {
-                    finalResult = accumulator.buildResult()
-                } catch (e: IOException) {
-                    fail(webSocket, e)
-                    return
-                }
-
-                webSocket.close(1000, null)
             }
 
             override fun onClosed(
@@ -255,18 +212,7 @@ internal class Ndt7UploadClient(
                 reason: String
             ) {
                 logger.info("Upload onClosed: code=$code")
-                val completedResult = finalResult
-
-                if (code == 1000 && completedResult != null) {
-                    result.complete(completedResult)
-                } else {
-                    fail(
-                        webSocket,
-                        IOException(
-                            "NDT7 upload did not complete"
-                        )
-                    )
-                }
+                completion.onClosed(code)
             }
 
             override fun onFailure(
@@ -274,14 +220,15 @@ internal class Ndt7UploadClient(
                 t: Throwable,
                 response: Response?
             ) {
-                fail(
-                    webSocket,
-                    IOException(
-                        "NDT7 upload WebSocket failed" +
-                                (response?.let { ": HTTP ${it.code}" } ?: ""),
-                        t
-                    )
+                val exception = IOException(
+                    "NDT7 upload WebSocket failed" +
+                            (response?.let { ": HTTP ${it.code}" } ?: ""),
+                    t
                 )
+                val recoverable = response == null && t is IOException &&
+                        t !is ProtocolException && t !is SSLException
+                completion.onFailure(exception, recoverable)
+                connection.completeExceptionally(exception)
             }
             private fun logMeasurement(text: String) {
                 try {
@@ -313,6 +260,93 @@ internal class Ndt7UploadClient(
                     )
                 }
             }
+        }
+    }
+
+    internal class Completion {
+        private val finished = CompletableDeferred<Unit>()
+        private var outcome: Result<Ndt7UploadResult>? = null
+        private var peerResult: Ndt7UploadResult? = null
+        private var closedNormally = false
+        private var closing = false
+        private var recovered = false
+
+        @Synchronized
+        fun isClosing(): Boolean = closing || outcome != null
+
+        @Synchronized
+        fun isFinished(): Boolean = outcome != null || finished.isCancelled
+
+        @Synchronized
+        fun requestLocalClose(): Boolean {
+            if (isClosing()) return false
+            closing = true
+            return true
+        }
+
+        @Synchronized
+        fun hasPeerResult(): Boolean = peerResult != null
+
+        fun onClosing(code: Int, buildResult: () -> Ndt7UploadResult) = resolve {
+            closing = true
+            if (code != 1000) {
+                return@resolve Result.failure(IOException("NDT7 upload closed unexpectedly"))
+            }
+            val result = try {
+                buildResult()
+            } catch (exception: IOException) {
+                return@resolve Result.failure(exception)
+            }
+            peerResult = result
+            if (closedNormally) Result.success(result) else null
+        }
+
+        fun onClosed(code: Int) = resolve {
+            closing = true
+            if (code != 1000) {
+                return@resolve Result.failure(IOException("NDT7 upload did not complete"))
+            }
+            closedNormally = true
+            peerResult?.let { Result.success(it) }
+        }
+
+        fun onFailure(exception: IOException, recoverable: Boolean) = resolve {
+            if (recoverable) recoverOrFail(exception) else Result.failure(exception)
+        }
+
+        fun senderFailed(exception: IOException) = resolve {
+            if (closing) null else Result.failure(exception)
+        }
+
+        fun deadlineReached() = resolve {
+            recoverOrFail(IOException("NDT7 upload measurement timed out"))
+        }
+
+        suspend fun await() = finished.await()
+
+        @Synchronized
+        fun result(): Ndt7UploadResult = checkNotNull(outcome).getOrThrow()
+
+        @Synchronized
+        fun wasRecovered(): Boolean = recovered
+
+        fun cancel() {
+            finished.cancel()
+        }
+
+        private fun recoverOrFail(exception: IOException): Result<Ndt7UploadResult> {
+            val result = peerResult ?: return Result.failure(exception)
+            recovered = true
+            return Result.success(result)
+        }
+
+        private inline fun resolve(decide: () -> Result<Ndt7UploadResult>?) {
+            val completed = synchronized(this) {
+                if (isFinished()) return
+                outcome = decide()
+                outcome != null
+            }
+            if (completed) finished.complete(Unit)
         }
     }
 

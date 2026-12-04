@@ -8,6 +8,11 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val debugBaseUrlOverride = providers.gradleProperty("livesignalmap.debugBaseUrl")
+val isolatedLocalTests = providers.gradleProperty("livesignalmap.isolatedLocalTests")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+
 android {
     namespace = "com.livesignalmap.mobile"
     compileSdk {
@@ -26,7 +31,11 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "LIVE_SIGNAL_MAP_BASE_URL", "\"http://10.0.2.2:8081/\"")
+            if (isolatedLocalTests.get()) {
+                applicationIdSuffix = ".localtests"
+            } else if (debugBaseUrlOverride.isPresent) {
+                applicationIdSuffix = ".e2e"
+            }
         }
         release {
             optimization {
@@ -64,11 +73,37 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        val debugBaseUrl = isolatedLocalTests.flatMap { isolated ->
+            if (isolated) {
+                providers.provider { "https://livesignalmap-localtests.invalid/" }
+            } else {
+                debugBaseUrlOverride.orElse("http://10.0.2.2:8081/")
+            }
+        }.map(DebugBaseUrlField())
+        requireNotNull(variant.buildConfigFields).put("LIVE_SIGNAL_MAP_BASE_URL", debugBaseUrl)
+    }
+
     onVariants(selector().withBuildType("release")) { variant ->
         val releaseBaseUrl = providers.gradleProperty("livesignalmap.releaseBaseUrl")
             .orElse("")
             .map(ReleaseBaseUrlField())
         requireNotNull(variant.buildConfigFields).put("LIVE_SIGNAL_MAP_BASE_URL", releaseBaseUrl)
+    }
+}
+
+class DebugBaseUrlField : Transformer<BuildConfigField<Serializable>, String>, Serializable {
+    override fun transform(value: String): BuildConfigField<Serializable> {
+        val uri = runCatching { URI(value.trim()) }.getOrNull()
+        require(uri != null && uri.host != null &&
+            (uri.scheme.equals("https", ignoreCase = true) ||
+                uri.scheme.equals("http", ignoreCase = true) && uri.host in setOf("10.0.2.2", "localhost")) &&
+            uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
+        ) {
+            "livesignalmap.debugBaseUrl должен быть HTTPS-адресом или локальным HTTP-адресом Debug."
+        }
+        val url = uri.toASCIIString().trimEnd('/') + "/"
+        return BuildConfigField("String", "\"$url\"", null)
     }
 }
 
@@ -116,6 +151,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
     implementation(libs.androidx.work.runtime)
+    androidTestImplementation(libs.androidx.work.testing)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

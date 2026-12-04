@@ -1,0 +1,79 @@
+package com.livesignalmap.mobile.data.sync
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.Configuration
+import androidx.work.CoroutineWorker
+import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.await
+import androidx.work.testing.WorkManagerTestInitHelper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MeasurementSyncWorkTest {
+    @Test
+    fun signalFromNewMeasurementWhileWorkerIsFinishingRunsInTheSameUniqueQueue() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val started = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+        val config = Configuration.Builder().setWorkerFactory(object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters
+            ): ListenableWorker? {
+                if (workerClassName != MeasurementSyncWorker::class.java.name) return null
+                return object : CoroutineWorker(appContext, workerParameters) {
+                    override suspend fun doWork(): Result {
+                        val finish = CompletableDeferred<Unit>()
+                        started.send(finish)
+                        finish.await()
+                        return Result.success()
+                    }
+                }
+            }
+        }).build()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
+        val manager = WorkManager.getInstance(context)
+        val driver = requireNotNull(WorkManagerTestInitHelper.getTestDriver(context))
+        val scheduler = MeasurementSyncWork(manager)
+
+        try {
+            withTimeout(10_000) {
+                scheduler.enqueue().await()
+                val first = manager.getWorkInfosForUniqueWorkFlow(MeasurementSyncWork.QUEUE)
+                    .first { it.size == 1 }.single()
+                driver.setAllConstraintsMet(first.id)
+                val finishFirst = started.receive()
+
+                // Первый воркер уже прочитал очередь, а новое измерение только что сохранено.
+                scheduler.enqueue().await()
+                val second = manager.getWorkInfosForUniqueWorkFlow(MeasurementSyncWork.QUEUE)
+                    .first { it.size == 2 }.single { it.id != first.id }
+                assertEquals(WorkInfo.State.BLOCKED, second.state)
+                driver.setAllConstraintsMet(second.id)
+                finishFirst.complete(Unit)
+
+                val finishSecond = started.receive()
+                finishSecond.complete(Unit)
+                manager.getWorkInfoByIdFlow(second.id).filterNotNull()
+                    .first { it.state == WorkInfo.State.SUCCEEDED }
+            }
+        } finally {
+            manager.cancelUniqueWork(MeasurementSyncWork.QUEUE).await()
+        }
+        Unit
+    }
+}

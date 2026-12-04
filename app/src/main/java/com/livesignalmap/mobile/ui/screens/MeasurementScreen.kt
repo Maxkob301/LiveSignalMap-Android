@@ -70,8 +70,7 @@ fun MeasurementScreen(
             }
 
             is SpeedTestState.Success -> {
-                val locale = LocalConfiguration.current.locales[0]
-                    ?: Locale.getDefault(Locale.Category.FORMAT)
+                val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
 
                 Text(
                     text = "Загрузка: ${formatMeasurementValue(state.result.downloadMbps, locale)} Мбит/с"

@@ -2,6 +2,7 @@ package com.livesignalmap.mobile.data.speedtest.ndt7.upload
 
 import com.livesignalmap.mobile.data.network.FakeNetworkMonitor
 import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpClientFactory
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpException
 import com.livesignalmap.mobile.domain.exception.NetworkChangedException
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.domain.service.MeasurementNetworkGuard
@@ -850,7 +851,8 @@ class Ndt7UploadMeasurementTest {
                     e.message
                 )
 
-                assertNotNull(e.cause)
+                assertEquals("ProtocolException", (e as Ndt7HttpException).originalErrorType)
+                assertNull(e.cause)
             }
 
             enqueueMeasurement(

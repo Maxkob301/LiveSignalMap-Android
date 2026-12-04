@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import java.util.logging.Logger
 import com.livesignalmap.mobile.domain.model.MeasurementNetworkValidationResult
 import com.livesignalmap.mobile.domain.validation.MeasurementNetworkValidator
+import com.livesignalmap.mobile.domain.exception.MeasurementRateLimitedException
 import com.livesignalmap.mobile.domain.exception.NetworkChangedException
 import com.livesignalmap.mobile.domain.service.MeasurementNetworkGuard
 import kotlinx.coroutines.isActive
@@ -143,7 +144,17 @@ class MeasurementViewModel(
                 )
 
                 _speedTestState.value = SpeedTestState.Error(
-                    message = "Не удалось выполнить измерение"
+                    message = if (e is MeasurementRateLimitedException) {
+                        val retryAfter = e.retryAfter
+                        if (retryAfter != null) {
+                            val seconds = retryAfter.seconds + if (retryAfter.nano > 0) 1 else 0
+                            "Слишком много запросов. Повторите измерение через $seconds сек."
+                        } else {
+                            "Слишком много запросов. Попробуйте выполнить измерение позже."
+                        }
+                    } else {
+                        "Не удалось выполнить измерение"
+                    }
                 )
             }
         }

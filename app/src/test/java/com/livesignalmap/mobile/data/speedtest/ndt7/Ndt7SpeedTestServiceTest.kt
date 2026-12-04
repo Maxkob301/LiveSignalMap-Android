@@ -3,6 +3,7 @@ package com.livesignalmap.mobile.data.speedtest.ndt7
 import com.livesignalmap.mobile.data.speedtest.ndt7.download.Ndt7DownloadClient
 import com.livesignalmap.mobile.data.speedtest.ndt7.upload.Ndt7UploadClient
 import com.livesignalmap.mobile.data.speedtest.ndt7.upload.Ndt7UploadSender
+import com.livesignalmap.mobile.domain.exception.MeasurementRateLimitedException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -24,14 +25,19 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
+import java.time.Duration
+import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class Ndt7SpeedTestServiceTest {
 
     private lateinit var server: MockWebServer
     private lateinit var httpClient: OkHttpClient
     private lateinit var service: Ndt7SpeedTestService
+    private val now = AtomicReference(Instant.ofEpochSecond(1_800_000_000))
 
     @Before
     fun setUp() {
@@ -59,7 +65,7 @@ class Ndt7SpeedTestServiceTest {
 
         server.start()
 
-        httpClient = OkHttpClient.Builder()
+        httpClient = Ndt7HttpClientFactory.create().newBuilder()
             .sslSocketFactory(
                 clientCertificates.sslSocketFactory(),
                 clientCertificates.trustManager
@@ -473,6 +479,254 @@ class Ndt7SpeedTestServiceTest {
         }
     }
 
+    @Test
+    fun unexpiredJwtUrlsAreUsedUnchanged() = runBlocking {
+        val token = expiringAt(now.get().epochSecond + 60)
+        enqueueLocateTargets(Target(1, token, token))
+        enqueueDownload()
+        enqueueUpload()
+
+        service.measure()
+
+        assertRequestPaths(LOCATE_PATH, downloadPath(token), uploadPath(token))
+    }
+
+    @Test
+    fun expiredDownloadUrlIsRefreshedBeforeConnecting() = runBlocking {
+        enqueueLocateTargets(Target(1, downloadToken = expiringAt(now.get().epochSecond)))
+        enqueueLocateTargets(Target(1, "fresh-download", "fresh-upload"))
+        enqueueDownload()
+        enqueueUpload()
+
+        createService(maxServerAttempts = 1).measure()
+
+        assertRequestPaths(LOCATE_PATH, LOCATE_PATH, downloadPath("fresh-download"), uploadPath("fresh-upload"))
+    }
+
+    @Test
+    fun uploadExpiryIsCheckedAfterDownloadAndKeepsTheSameMachine() = runBlocking {
+        val expiresAt = now.get().plusSeconds(1)
+        enqueueLocateTargets(Target(1, uploadToken = expiringAt(expiresAt.epochSecond)))
+        enqueueDownload(onOpen = { now.set(expiresAt) })
+        enqueueLocateTargets(Target(2), Target(1, uploadToken = "fresh-upload"))
+        enqueueUpload()
+
+        val result = createService(maxServerAttempts = 1).measure()
+
+        assertEquals(8.0, result.downloadMbps, 0.000001)
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"), LOCATE_PATH, uploadPath("fresh-upload"))
+    }
+
+    @Test
+    fun missingOrInvalidExpDoesNotBlockWebSocketConnections() = runBlocking {
+        val missing = jwt("""{"sub":"test"}""")
+        val invalid = jwt("""{"exp":"0"}""")
+        enqueueLocateTargets(Target(1, missing, invalid))
+        enqueueDownload()
+        enqueueUpload()
+
+        service.measure()
+
+        assertRequestPaths(LOCATE_PATH, downloadPath(missing), uploadPath(invalid))
+    }
+
+    @Test
+    fun unreadableJwtPayloadDoesNotBlockWebSocketConnections() = runBlocking {
+        val malformed = jwt("{")
+        enqueueLocateTargets(Target(1, malformed, malformed))
+        enqueueDownload()
+        enqueueUpload()
+
+        service.measure()
+
+        assertRequestPaths(LOCATE_PATH, downloadPath(malformed), uploadPath(malformed))
+    }
+
+    @Test
+    fun download401RefreshesUrlsAndRetriesWithFreshToken() = runBlocking {
+        enqueueLocateResponse()
+        server.enqueue(MockResponse().setResponseCode(401))
+        enqueueLocateTargets(Target(1, "fresh-download", "fresh-upload"))
+        enqueueDownload()
+        enqueueUpload()
+
+        service.measure()
+
+        assertRequestPaths(
+            LOCATE_PATH, downloadPath("server-1"), LOCATE_PATH,
+            downloadPath("fresh-download"), uploadPath("fresh-upload")
+        )
+    }
+
+    @Test
+    fun upload401RefreshesUrlsWithoutRepeatingDownloadOnSameMachine() = runBlocking {
+        enqueueLocateResponse()
+        enqueueDownload()
+        server.enqueue(MockResponse().setResponseCode(401))
+        enqueueLocateTargets(Target(2), Target(1, uploadToken = "fresh-upload"))
+        enqueueUpload()
+
+        val result = service.measure()
+
+        assertEquals(8.0, result.downloadMbps, 0.000001)
+        assertRequestPaths(
+            LOCATE_PATH, downloadPath("server-1"), uploadPath("server-1"),
+            LOCATE_PATH, uploadPath("fresh-upload")
+        )
+    }
+
+    @Test
+    fun second401EndsMeasurementWithoutTryingAnotherServer() = runBlocking {
+        enqueueLocateResponse()
+        server.enqueue(MockResponse().setResponseCode(401))
+        enqueueLocateTargets(Target(1, downloadToken = "fresh-download"), Target(2))
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        val error = expectIOException { service.measure() } as Ndt7HttpException
+
+        assertEquals(401, error.statusCode)
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"), LOCATE_PATH, downloadPath("fresh-download"))
+    }
+
+    @Test
+    fun missingMachineAfterRefreshStartsNewPairAndDiscardsOldDownload() = runBlocking {
+        enqueueLocateResponse()
+        enqueueDownload(numBytes = 1_000_000, minRttMicros = 5_000)
+        server.enqueue(MockResponse().setResponseCode(401))
+        enqueueLocateTargets(Target(2))
+        enqueueDownload(numBytes = 2_000_000, minRttMicros = 30_000)
+        enqueueUpload(numBytes = 750_000, minRttMicros = 25_000)
+
+        val result = service.measure()
+
+        assertEquals(16.0, result.downloadMbps, 0.000001)
+        assertEquals(6.0, result.uploadMbps, 0.000001)
+        assertEquals(25.0, result.latencyMs!!, 0.000001)
+        assertRequestPaths(
+            LOCATE_PATH, downloadPath("server-1"), uploadPath("server-1"),
+            LOCATE_PATH, downloadPath("server-2"), uploadPath("server-2")
+        )
+    }
+
+    @Test
+    fun missingMachineAfterRefreshCannotResetAttemptLimit() = runBlocking {
+        enqueueLocateResponse()
+        enqueueDownload()
+        server.enqueue(MockResponse().setResponseCode(401))
+        enqueueLocateTargets(Target(2))
+
+        expectIOException { createService(maxServerAttempts = 1).measure() }
+
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"), uploadPath("server-1"), LOCATE_PATH)
+    }
+
+    @Test
+    fun refreshedExpiredUrlDoesNotTriggerAnotherLocate() = runBlocking {
+        val expired = expiringAt(now.get().epochSecond)
+        enqueueLocateTargets(Target(1, downloadToken = expired))
+        enqueueLocateTargets(Target(1, downloadToken = expired))
+
+        expectIOException { service.measure() }
+
+        assertRequestPaths(LOCATE_PATH, LOCATE_PATH)
+    }
+
+    @Test
+    fun locateRefresh503WithZeroRetryAfterIsNotRetriedByHttpClient() = runBlocking {
+        enqueueLocateResponse()
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
+        enqueueLocateResponse()
+
+        val error = expectIOException { service.measure() } as Ndt7HttpException
+
+        assertEquals(503, error.statusCode)
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"), LOCATE_PATH)
+    }
+
+    @Test
+    fun upload429AbortsCycleAndBlocksNewMeasurementsUntilRetryAfter() = runBlocking {
+        enqueueLocateResponse(serverCount = 2)
+        enqueueDownload()
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "30"))
+
+        val error = expectIOException { service.measure() } as MeasurementRateLimitedException
+        assertEquals(429, (error.cause as Ndt7HttpException).statusCode)
+        assertEquals(Duration.ofSeconds(30), error.retryAfter)
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"), uploadPath("server-1"))
+
+        now.updateAndGet { it.plusMillis(29_750) }
+        val blocked = expectIOException { service.measure() } as MeasurementRateLimitedException
+        assertEquals(Duration.ofMillis(250), blocked.retryAfter)
+        assertEquals(3, server.requestCount)
+
+        now.updateAndGet { it.plusMillis(250) }
+        enqueueLocateResponse()
+        enqueueDownload()
+        enqueueUpload()
+        service.measure()
+        assertEquals(6, server.requestCount)
+        assertEquals(LOCATE_PATH, server.takeRequest(3, TimeUnit.SECONDS)?.path)
+    }
+
+    @Test
+    fun refreshedLocate429HonorsHttpDateWithoutIssuingAnotherRequest() = runBlocking {
+        now.set(Instant.parse("2026-12-04T09:00:00Z"))
+        enqueueLocateResponse()
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(
+            MockResponse().setResponseCode(429).addHeader("Retry-After", "Fri, 04 Dec 2026 09:00:30 GMT")
+        )
+
+        val error = expectIOException { service.measure() } as MeasurementRateLimitedException
+        assertEquals(429, (error.cause as Ndt7HttpException).statusCode)
+        assertEquals(Duration.ofSeconds(30), error.retryAfter)
+        val blocked = expectIOException { service.measure() } as MeasurementRateLimitedException
+        assertEquals(Duration.ofSeconds(30), blocked.retryAfter)
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"), LOCATE_PATH)
+    }
+
+    @Test
+    fun download429WithoutRetryAfterStopsCycleWithoutFailover() = runBlocking {
+        enqueueLocateResponse(serverCount = 2)
+        server.enqueue(MockResponse().setResponseCode(429))
+
+        val error = expectIOException { service.measure() } as MeasurementRateLimitedException
+
+        assertEquals(429, (error.cause as Ndt7HttpException).statusCode)
+        assertNull(error.retryAfter)
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"))
+    }
+
+    @Test
+    fun totalTimeoutAlsoBoundsLocateRefresh() = runBlocking {
+        enqueueLocateTargets(Target(1, downloadToken = expiringAt(now.get().epochSecond)))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        val error = expectIOException { createService(totalTimeoutMillis = 2_000L).measure() }
+
+        assertEquals("NDT7 speed test timed out", error.message)
+        assertRequestPaths(LOCATE_PATH, LOCATE_PATH)
+    }
+
+    @Test
+    fun cancellationDuringLocateRefreshStopsMeasurement() = runBlocking {
+        enqueueLocateTargets(Target(1, downloadToken = expiringAt(now.get().epochSecond)))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        val job = launch { service.measure() }
+        try {
+            withContext(Dispatchers.IO) {
+                assertRequestPaths(LOCATE_PATH, LOCATE_PATH)
+            }
+        } finally {
+            job.cancelAndJoin()
+        }
+
+        assertTrue(job.isCancelled)
+        assertEquals(2, server.requestCount)
+    }
+
     private suspend fun expectIOException(
         block: suspend () -> Unit
     ): IOException {
@@ -543,34 +797,32 @@ class Ndt7SpeedTestServiceTest {
             downloadClient = downloadClient,
             uploadClient = uploadClient,
             maxServerAttempts = maxServerAttempts,
-            totalTimeoutMillis = totalTimeoutMillis
+            totalTimeoutMillis = totalTimeoutMillis,
+            now = now::get
         )
     }
 
     private fun enqueueLocateResponse(
         serverCount: Int = 1
     ) {
-        val targets = (1..serverCount)
-            .joinToString(",") { index ->
+        enqueueLocateTargets(*(1..serverCount).map { Target(it) }.toTypedArray())
+    }
 
-                val downloadUrl = webSocketUrl(
-                    "/ndt/v7/download?access_token=server-$index"
-                )
+    private fun enqueueLocateTargets(vararg servers: Target) {
+        val targets = servers.joinToString(",") { target ->
+            val downloadUrl = webSocketUrl(downloadPath(target.downloadToken))
+            val uploadUrl = webSocketUrl(uploadPath(target.uploadToken))
 
-                val uploadUrl = webSocketUrl(
-                    "/ndt/v7/upload?access_token=server-$index"
-                )
-
-                """
+            """
                 {
-                    "machine": "test-server-$index",
+                    "machine": "test-server-${target.machine}",
                     "urls": {
                         "wss:///ndt/v7/download": "$downloadUrl",
                         "wss:///ndt/v7/upload": "$uploadUrl"
                     }
                 }
-                """.trimIndent()
-            }
+            """.trimIndent()
+        }
 
         server.enqueue(
             MockResponse()
@@ -587,7 +839,8 @@ class Ndt7SpeedTestServiceTest {
 
     private fun enqueueDownload(
         numBytes: Int = 1_000_000,
-        minRttMicros: Long? = 18_000L
+        minRttMicros: Long? = 18_000L,
+        onOpen: () -> Unit = {}
     ) {
         enqueueWebSocket(
             object : WebSocketListener() {
@@ -596,6 +849,7 @@ class Ndt7SpeedTestServiceTest {
                     webSocket: WebSocket,
                     response: Response
                 ) {
+                    onOpen()
                     webSocket.send(
                         ByteArray(numBytes).toByteString()
                     )
@@ -706,7 +960,27 @@ class Ndt7SpeedTestServiceTest {
         }
     }
 
+    private class Target(
+        val machine: Int,
+        val downloadToken: String = "server-$machine",
+        val uploadToken: String = "server-$machine"
+    )
+
+    private fun expiringAt(epochSecond: Long): String = jwt("""{"exp":$epochSecond}""")
+
+    private fun jwt(payload: String): String {
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val header = encoder.encodeToString("""{"alg":"HS256","typ":"JWT"}""".toByteArray())
+        val claims = encoder.encodeToString(payload.toByteArray())
+        return "$header.$claims.test"
+    }
+
+    private fun downloadPath(token: String) = "/ndt/v7/download?access_token=$token"
+
+    private fun uploadPath(token: String) = "/ndt/v7/upload?access_token=$token"
+
     private companion object {
+        const val LOCATE_PATH = "/v2/nearest/ndt/ndt7"
         const val SUBPROTOCOL =
             "net.measurementlab.ndt.v7"
     }

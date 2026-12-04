@@ -3,6 +3,7 @@ package com.livesignalmap.mobile.data.speedtest.ndt7.upload
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpException
 import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.MetricsCalculator
 import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.Ndt7MetricsCalculator
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7Measurement
@@ -220,11 +221,9 @@ internal class Ndt7UploadClient(
                 t: Throwable,
                 response: Response?
             ) {
-                val exception = IOException(
-                    "NDT7 upload WebSocket failed" +
-                            (response?.let { ": HTTP ${it.code}" } ?: ""),
-                    t
-                )
+                val exception = response?.let {
+                    Ndt7HttpException("NDT7 upload WebSocket failed: HTTP", it, t)
+                } ?: IOException("NDT7 upload WebSocket failed", t)
                 val recoverable = response == null && t is IOException &&
                         t !is ProtocolException && t !is SSLException
                 completion.onFailure(exception, recoverable)

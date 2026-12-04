@@ -1,6 +1,7 @@
 package com.livesignalmap.mobile.data.speedtest.ndt7.download
 
 import com.livesignalmap.mobile.data.speedtest.ndt7.MonotonicClock
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -155,7 +156,8 @@ class Ndt7DownloadClientTest {
             exception.message
         )
 
-        Assert.assertNotNull(exception.cause)
+        Assert.assertEquals("ProtocolException", (exception as Ndt7HttpException).originalErrorType)
+        Assert.assertNull(exception.cause)
     }
 
     private fun downloadUrl(): String {

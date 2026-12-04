@@ -1,5 +1,6 @@
 package com.livesignalmap.mobile.data.speedtest.ndt7.upload
 
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -152,10 +153,11 @@ class Ndt7UploadClientTest {
     }
 
     @Test
-    fun rejectedConnectionThrowsException() {
+    fun rejectedConnectionKeepsSafeDiagnosticsWithoutLeakingTokenInStackTrace() {
+        val token = "synthetic-token-from-status-line"
         server.enqueue(
             MockResponse()
-                .setResponseCode(403)
+                .setStatus("HTTP/1.1 403 Forbidden wss://localhost/ndt/v7/upload?access_token=$token")
         )
 
         val exception = assertThrows(
@@ -171,7 +173,12 @@ class Ndt7UploadClientTest {
             exception.message
         )
 
-        assertNotNull(exception.cause)
+        assertEquals("ProtocolException", (exception as Ndt7HttpException).originalErrorType)
+        assertNull(exception.cause)
+        assertFalse(generateSequence<Throwable>(exception) { it.cause }.any {
+            it.message.orEmpty().contains(token)
+        })
+        assertFalse(exception.stackTraceToString().contains(token))
     }
 
     private fun enqueueWebSocketResponse(

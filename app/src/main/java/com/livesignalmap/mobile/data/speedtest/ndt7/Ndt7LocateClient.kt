@@ -157,9 +157,7 @@ internal class Ndt7LocateClient(
                     val body = try {
                         response.use {
                             if (!it.isSuccessful) {
-                                throw IOException(
-                                    "Locate API returned HTTP ${it.code}"
-                                )
+                                throw Ndt7HttpException("Locate API returned HTTP", it)
                             }
 
                             val responseBody = it.body

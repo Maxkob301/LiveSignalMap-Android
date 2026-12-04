@@ -5,6 +5,7 @@ import com.livesignalmap.mobile.data.local.dao.FakeMeasurementDao
 import com.livesignalmap.mobile.data.network.FakeNetworkMonitor
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.data.speedtest.FakeSpeedTestService
+import com.livesignalmap.mobile.domain.exception.MeasurementRateLimitedException
 import com.livesignalmap.mobile.domain.model.SpeedTestResult
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ import org.junit.Before
 import org.junit.Test
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.domain.model.NetworkTransport
+import java.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeasurementViewModelTest {
@@ -121,6 +123,64 @@ class MeasurementViewModelTest {
         assertEquals(
             "Не удалось выполнить измерение",
             (state as SpeedTestState.Error).message
+        )
+    }
+
+    @Test
+    fun rateLimitRoundsWaitingTimeUpAndAllowsManualRestart() = runTest {
+        viewModel.viewModelScope.cancel()
+        val deadlineMillis = testScheduler.currentTime + 1_250
+        val expected = SpeedTestResult(downloadMbps = 10.0, uploadMbps = 5.0, latencyMs = null)
+        var callCount = 0
+        viewModel = MeasurementViewModel(
+            repository = repository,
+            speedTestService = object : SpeedTestService {
+                override suspend fun measure(): SpeedTestResult {
+                    callCount++
+                    val remainingMillis = deadlineMillis - testScheduler.currentTime
+                    if (remainingMillis > 0) {
+                        throw MeasurementRateLimitedException(Duration.ofMillis(remainingMillis))
+                    }
+                    return expected
+                }
+            },
+            networkMonitor = networkMonitor
+        )
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(
+            "Слишком много запросов. Повторите измерение через 2 сек.",
+            (viewModel.speedTestState.value as SpeedTestState.Error).message
+        )
+
+        advanceTimeBy(1_250)
+        runCurrent()
+        assertEquals(1, callCount)
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(2, callCount)
+        assertEquals(SpeedTestState.Success(expected), viewModel.speedTestState.value)
+    }
+
+    @Test
+    fun rateLimitWithoutWaitingTimeAsksUserToTryLater() = runTest {
+        viewModel.viewModelScope.cancel()
+        viewModel = MeasurementViewModel(
+            repository = repository,
+            speedTestService = object : SpeedTestService {
+                override suspend fun measure(): SpeedTestResult {
+                    throw MeasurementRateLimitedException(null)
+                }
+            },
+            networkMonitor = networkMonitor
+        )
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(
+            "Слишком много запросов. Попробуйте выполнить измерение позже.",
+            (viewModel.speedTestState.value as SpeedTestState.Error).message
         )
     }
 

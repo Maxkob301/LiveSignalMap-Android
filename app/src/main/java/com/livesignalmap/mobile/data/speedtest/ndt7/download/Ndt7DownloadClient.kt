@@ -2,6 +2,7 @@ package com.livesignalmap.mobile.data.speedtest.ndt7.download
 
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpException
 import com.livesignalmap.mobile.data.speedtest.ndt7.MonotonicClock
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7DownloadResult
 import com.livesignalmap.mobile.data.speedtest.ndt7.model.Ndt7Measurement
@@ -249,11 +250,9 @@ internal class Ndt7DownloadClient(
             ) {
                 fail(
                     webSocket,
-                    IOException(
-                        "NDT7 download WebSocket failed" +
-                                (response?.let { ": HTTP ${it.code}" } ?: ""),
-                        t
-                    )
+                    response?.let {
+                        Ndt7HttpException("NDT7 download WebSocket failed: HTTP", it, t)
+                    } ?: IOException("NDT7 download WebSocket failed", t)
                 )
             }
         }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -46,6 +47,7 @@ fun InteractiveFloorPlan(
     regionColors: Map<String, Color> = emptyMap(),
     onRegionSelected: (FloorRegion?) -> Unit = {}
 ) {
+    val currentOnRegionSelected by rememberUpdatedState(onRegionSelected)
     val points = remember(regions) {
         regions.flatMap { it.polygon }
     }
@@ -231,7 +233,7 @@ fun InteractiveFloorPlan(
                         isPointInsidePolygon(mapPoint, region.polygon)
                     }
 
-                    onRegionSelected(selectedRegion)
+                    currentOnRegionSelected(selectedRegion)
                 }
             }
 

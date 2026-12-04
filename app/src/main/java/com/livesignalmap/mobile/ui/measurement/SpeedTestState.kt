@@ -1,15 +1,26 @@
 package com.livesignalmap.mobile.ui.measurement
 
 import com.livesignalmap.mobile.domain.model.LiveSignalMeasurementResult
+import com.livesignalmap.mobile.domain.model.CampusLocationCheck
+import com.livesignalmap.mobile.domain.model.LocalOnlyReason
+import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 
 sealed interface SpeedTestState {
 
     data object Idle : SpeedTestState
 
+    data object CheckingLocation : SpeedTestState
+
+    data class ConfirmLocal(val check: CampusLocationCheck) : SpeedTestState
+
     data object Running : SpeedTestState
 
+    data object Saving : SpeedTestState
+
     data class Success(
-        val result: LiveSignalMeasurementResult
+        val result: LiveSignalMeasurementResult,
+        val savedStatus: MeasurementSyncStatus?,
+        val localOnlyReason: LocalOnlyReason?
     ) : SpeedTestState
 
     data class Error(

@@ -3,6 +3,7 @@ package com.livesignalmap.mobile.data.repository
 
 import com.livesignalmap.mobile.data.local.dao.MeasurementDao
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
+import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import kotlinx.coroutines.flow.Flow
 
 class MeasurementRepository(
@@ -30,7 +31,7 @@ class MeasurementRepository(
 
     suspend fun updateSyncStatus(
         id: String,
-        status: String
+        status: MeasurementSyncStatus
     ) {
         measurementDao.updateSyncStatus(id, status)
     }

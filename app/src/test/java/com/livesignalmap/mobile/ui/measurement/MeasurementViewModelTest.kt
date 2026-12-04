@@ -8,13 +8,19 @@ import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.data.speedtest.FakeSpeedTestService
 import com.livesignalmap.mobile.domain.exception.MeasurementRateLimitedException
 import com.livesignalmap.mobile.domain.model.MeasurementMetadata
+import com.livesignalmap.mobile.domain.model.CampusLocationCheck
+import com.livesignalmap.mobile.domain.model.CampusLocationStatus
+import com.livesignalmap.mobile.domain.model.LocalOnlyReason
+import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import com.livesignalmap.mobile.domain.model.SpeedTestResult
 import com.livesignalmap.mobile.domain.service.SpeedTestService
+import com.livesignalmap.mobile.domain.service.CampusLocationChecker
 import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -29,6 +35,7 @@ import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.domain.model.NetworkTransport
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeasurementViewModelTest {
@@ -36,17 +43,22 @@ class MeasurementViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
 
     private lateinit var repository: MeasurementRepository
+    private lateinit var dao: FakeMeasurementDao
     private lateinit var networkMonitor: FakeNetworkMonitor
     private lateinit var metadataSource: FakeMetadataSource
     private lateinit var viewModel: MeasurementViewModel
+    private var elapsedTimeMillis = 0L
+    private var checkCampusLocation: suspend () -> CampusLocationCheck = {
+        CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE)
+    }
+    private val campusLocationChecker = CampusLocationChecker { checkCampusLocation() }
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
 
-        repository = MeasurementRepository(
-            FakeMeasurementDao()
-        )
+        dao = FakeMeasurementDao()
+        repository = MeasurementRepository(dao)
 
         networkMonitor = FakeNetworkMonitor()
         metadataSource = FakeMetadataSource()
@@ -55,7 +67,9 @@ class MeasurementViewModelTest {
             repository = repository,
             speedTestService = FakeSpeedTestService(),
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
     }
 
@@ -116,7 +130,9 @@ class MeasurementViewModelTest {
                 shouldFail = true
             ),
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
 
         viewModel.startMeasurement()
@@ -133,6 +149,7 @@ class MeasurementViewModelTest {
             "Не удалось выполнить измерение",
             (state as SpeedTestState.Error).message
         )
+        assertTrue(repository.measurements.first().isEmpty())
     }
 
     @Test
@@ -154,7 +171,9 @@ class MeasurementViewModelTest {
                 }
             },
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
 
         viewModel.startMeasurement()
@@ -184,7 +203,9 @@ class MeasurementViewModelTest {
                 }
             },
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
 
         viewModel.startMeasurement()
@@ -247,7 +268,9 @@ class MeasurementViewModelTest {
             repository = repository,
             speedTestService = countingService,
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
 
         viewModel.startMeasurement()
@@ -282,7 +305,9 @@ class MeasurementViewModelTest {
             repository = repository,
             speedTestService = countingService,
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
 
         viewModel.startMeasurement()
@@ -328,7 +353,9 @@ class MeasurementViewModelTest {
             repository = repository,
             speedTestService = countingService,
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
 
         viewModel.startMeasurement()
@@ -926,7 +953,8 @@ class MeasurementViewModelTest {
         completedSpeedTest.complete(expected)
         runCurrent()
 
-        val result = (viewModel.speedTestState.value as SpeedTestState.Success).result
+        val savedState = viewModel.speedTestState.value as SpeedTestState.Success
+        val result = savedState.result
         assertSame(expected, result.speedTest)
         assertEquals(NetworkTransport.WIFI, result.transport)
         assertEquals(MeasurementMetadata(bssid = "aa:bb:cc:dd:ee:ff", rssi = -65), result.metadata)
@@ -934,6 +962,19 @@ class MeasurementViewModelTest {
         assertEquals(startedAt, result.startedAt)
         assertEquals(1, metadataSource.verifications)
         assertEquals(1, metadataSource.closedSessions)
+
+        val saved = repository.measurements.first().single()
+        assertEquals(MeasurementSyncStatus.PENDING, savedState.savedStatus)
+        assertEquals(savedState.savedStatus, saved.syncStatus)
+        assertTrue(saved.capturedByApp)
+        assertEquals("WIFI", saved.networkType)
+        assertEquals("aa:bb:cc:dd:ee:ff", saved.bssid)
+        assertEquals(-65, saved.rssi)
+        assertEquals(expected.downloadMbps, saved.downloadSpeed, 0.0)
+        assertEquals(expected.uploadMbps, saved.uploadSpeed, 0.0)
+        assertEquals(expected.latencyMs, saved.latencyMs)
+        assertEquals(42L, saved.auditoriumId)
+        assertEquals(startedAt.toEpochMilli(), saved.createdAt)
     }
 
     @Test
@@ -942,15 +983,23 @@ class MeasurementViewModelTest {
         metadataSource.prepare = { it.recordMobile(7, "MTS") }
         recreateViewModel { SpeedTestResult(50.0, 10.0, null) }
 
-        viewModel.startMeasurement()
+        viewModel.startMeasurement(auditoriumId = 51L)
         runCurrent()
 
-        val result = (viewModel.speedTestState.value as SpeedTestState.Success).result
+        val savedState = viewModel.speedTestState.value as SpeedTestState.Success
+        val result = savedState.result
         assertEquals(NetworkTransport.CELLULAR, result.transport)
         assertEquals(MeasurementMetadata(operator = "MTS"), result.metadata)
-        assertNull(result.auditoriumId)
+        assertEquals(51L, result.auditoriumId)
         assertNull(result.speedTest.latencyMs)
         assertEquals(1, metadataSource.closedSessions)
+
+        val saved = repository.getPendingMeasurements().single()
+        assertEquals(MeasurementSyncStatus.PENDING, savedState.savedStatus)
+        assertEquals("MOBILE", saved.networkType)
+        assertEquals("MTS", saved.operator)
+        assertEquals(51L, saved.auditoriumId)
+        assertNull(saved.latencyMs)
     }
 
     @Test
@@ -961,9 +1010,15 @@ class MeasurementViewModelTest {
         viewModel.startMeasurement()
         runCurrent()
 
-        val result = (viewModel.speedTestState.value as SpeedTestState.Success).result
+        val savedState = viewModel.speedTestState.value as SpeedTestState.Success
+        val result = savedState.result
         assertEquals(NetworkTransport.WIFI, result.transport)
         assertEquals(MeasurementMetadata(), result.metadata)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, savedState.savedStatus)
+        val saved = repository.measurements.first().single()
+        assertNull(saved.bssid)
+        assertNull(saved.rssi)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, saved.syncStatus)
     }
 
     @Test
@@ -979,6 +1034,7 @@ class MeasurementViewModelTest {
 
         assertNetworkChangedError()
         assertEquals(1, metadataSource.closedSessions)
+        assertTrue(repository.measurements.first().isEmpty())
     }
 
     @Test
@@ -1045,6 +1101,7 @@ class MeasurementViewModelTest {
         assertFalse(measured)
         assertEquals(0, metadataSource.verifications)
         assertEquals(1, metadataSource.closedSessions)
+        assertTrue(repository.measurements.first().isEmpty())
     }
 
     @Test
@@ -1059,6 +1116,7 @@ class MeasurementViewModelTest {
         assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
         assertEquals(0, metadataSource.verifications)
         assertEquals(1, metadataSource.closedSessions)
+        assertTrue(repository.measurements.first().isEmpty())
     }
 
     @Test
@@ -1075,6 +1133,215 @@ class MeasurementViewModelTest {
 
         assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
         assertEquals(1, metadataSource.closedSessions)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun mobileMeasurementWithoutAuditoriumIsLocalOnly() = runTest {
+        networkMonitor.updateState(networkMonitor.getCurrentState().copy(transport = NetworkTransport.CELLULAR))
+        metadataSource.prepare = { it.recordMobile(7, "MTS") }
+        recreateViewModel { SpeedTestResult(50.0, 10.0, null) }
+
+        viewModel.startMeasurement()
+        runCurrent()
+
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, repository.measurements.first().single().syncStatus)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
+    }
+
+    @Test
+    fun separateMeasurementsHaveDifferentUuidsAndRepeatedObservationDoesNotInsert() = runTest {
+        metadataSource.prepare = { it.recordWifi("aa:bb:cc:dd:ee:ff", null) }
+        recreateViewModel { SpeedTestResult(50.0, 10.0, null) }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        val firstResult = viewModel.speedTestState.value
+        val firstHistory = viewModel.measurements.first { it.isNotEmpty() }
+        assertEquals(firstHistory, viewModel.measurements.first { it.isNotEmpty() })
+        assertSame(firstResult, viewModel.speedTestState.value)
+        assertEquals(1, repository.getPendingMeasurements().size)
+
+        viewModel.startMeasurement()
+        runCurrent()
+        val ids = viewModel.measurements.first { it.size == 2 }.map { it.id }
+        assertEquals(2, ids.toSet().size)
+        assertEquals(ids, ids.map { UUID.fromString(it).toString() })
+    }
+
+    @Test
+    fun databaseFailureKeepsSpeedResultWithoutClaimingItWasSaved() = runTest {
+        val expected = SpeedTestResult(50.125, 10.0, null)
+        dao.beforeInsert = { throw IllegalStateException("Нет места для записи") }
+        recreateViewModel { expected }
+
+        viewModel.startMeasurement()
+        runCurrent()
+
+        val state = viewModel.speedTestState.value as SpeedTestState.Success
+        assertSame(expected, state.result.speedTest)
+        assertNull(state.savedStatus)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun cancellationAfterCommitKeepsConfirmedResultWithoutAnotherInsert() = runTest {
+        val allowResponse = CompletableDeferred<Unit>()
+        dao.afterInsert = { allowResponse.await() }
+        recreateViewModel { SpeedTestResult(50.0, 10.0, null) }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.Saving, viewModel.speedTestState.value)
+        val saved = repository.measurements.first().single()
+        viewModel.cancelMeasurement()
+        viewModel.startMeasurement()
+        allowResponse.complete(Unit)
+        runCurrent()
+
+        val state = viewModel.speedTestState.value as SpeedTestState.Success
+        assertEquals(saved.syncStatus, state.savedStatus)
+        assertEquals(listOf(saved), repository.measurements.first())
+    }
+
+    @Test
+    fun lostWriteResponseIsResolvedUsingTheSameUuid() = runTest {
+        dao.afterInsert = { throw IllegalStateException("Ответ о записи потерян") }
+        recreateViewModel { SpeedTestResult(50.0, 10.0, null) }
+
+        viewModel.startMeasurement()
+        runCurrent()
+
+        val state = viewModel.speedTestState.value as SpeedTestState.Success
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, state.savedStatus)
+        assertEquals(1, repository.measurements.first().size)
+    }
+
+    @Test
+    fun outsideWaitsForConsentAndSavesLocallyEvenWithValidBssid() = runTest {
+        checkCampusLocation = {
+            CampusLocationCheck(CampusLocationStatus.OUTSIDE, LocalOnlyReason.OUTSIDE_CAMPUS, 15_000)
+        }
+        metadataSource.prepare = { it.recordWifi("aa:bb:cc:dd:ee:ff", -65) }
+        var calls = 0
+        recreateViewModel {
+            calls++
+            SpeedTestResult(50.0, 10.0, null)
+        }
+
+        viewModel.startMeasurement(auditoriumId = 42L)
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.ConfirmLocal)
+        assertEquals(0, calls)
+        assertTrue(repository.measurements.first().isEmpty())
+
+        viewModel.confirmLocalMeasurement()
+        runCurrent()
+
+        val saved = repository.measurements.first().single()
+        assertEquals(1, calls)
+        assertEquals(42L, saved.auditoriumId)
+        assertEquals(CampusLocationStatus.OUTSIDE, saved.campusLocationStatus)
+        assertEquals(LocalOnlyReason.OUTSIDE_CAMPUS, saved.localOnlyReason)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, saved.syncStatus)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
+    }
+
+    @Test
+    fun dismissingUnknownLocationDoesNotStartMeasurement() = runTest {
+        checkCampusLocation = { CampusLocationCheck.unknown(LocalOnlyReason.LOCATION_PERMISSION) }
+        recreateViewModel { error("Замер не должен начаться") }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.ConfirmLocal)
+        viewModel.cancelMeasurement()
+        runCurrent()
+        viewModel.confirmLocalMeasurement()
+
+        assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun delayedConsentDiscardsExpiredOutsideClassification() = runTest {
+        checkCampusLocation = {
+            CampusLocationCheck(CampusLocationStatus.OUTSIDE, LocalOnlyReason.OUTSIDE_CAMPUS, 15_000)
+        }
+        recreateViewModel { SpeedTestResult(50.0, 10.0, null) }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        elapsedTimeMillis = 15_001
+        viewModel.confirmLocalMeasurement()
+        runCurrent()
+
+        val saved = repository.measurements.first().single()
+        assertEquals(CampusLocationStatus.UNKNOWN, saved.campusLocationStatus)
+        assertEquals(LocalOnlyReason.LOCATION_STALE, saved.localOnlyReason)
+    }
+
+    @Test
+    fun insideThatExpiresDuringMetadataCaptureRequiresConsentBeforeSpeedTest() = runTest {
+        checkCampusLocation = { CampusLocationCheck(CampusLocationStatus.INSIDE, null, 15_000) }
+        metadataSource.prepare = {
+            elapsedTimeMillis = 15_001
+            it.recordWifi("aa:bb:cc:dd:ee:ff", null)
+        }
+        var calls = 0
+        recreateViewModel {
+            calls++
+            SpeedTestResult(50.0, 10.0, null)
+        }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(0, calls)
+        val confirmation = viewModel.speedTestState.value as SpeedTestState.ConfirmLocal
+        assertEquals(LocalOnlyReason.LOCATION_STALE, confirmation.check.reason)
+        viewModel.confirmLocalMeasurement()
+        runCurrent()
+
+        assertEquals(1, calls)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, repository.measurements.first().single().syncStatus)
+    }
+
+    @Test
+    fun cancellingLocationCheckReleasesRequestWithoutStartingMeasurement() = runTest {
+        var released = false
+        checkCampusLocation = {
+            try {
+                CompletableDeferred<CampusLocationCheck>().await()
+            } finally {
+                released = true
+            }
+        }
+        recreateViewModel { error("Замер не должен начаться") }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.CheckingLocation, viewModel.speedTestState.value)
+        viewModel.cancelMeasurement()
+        runCurrent()
+
+        assertTrue(released)
+        assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun oldPendingMeasurementWithoutCampusCheckStaysInHistoryOnly() = runTest {
+        metadataSource.prepare = { it.recordWifi("aa:bb:cc:dd:ee:ff", null) }
+        recreateViewModel { SpeedTestResult(50.0, 10.0, null) }
+        viewModel.startMeasurement()
+        runCurrent()
+
+        val verified = repository.getPendingMeasurements().single()
+        val old = verified.copy(id = "prior-v2", campusLocationStatus = null)
+        dao.insert(old)
+
+        assertTrue(repository.measurements.first().contains(old))
+        assertEquals(listOf(verified), repository.getPendingMeasurements())
     }
 
     private class FakeMetadataSource : MeasurementMetadataSource {
@@ -1116,6 +1383,8 @@ class MeasurementViewModelTest {
             },
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis },
             now = now
         )
     }
@@ -1143,7 +1412,9 @@ class MeasurementViewModelTest {
             repository = repository,
             speedTestService = countingService,
             networkMonitor = networkMonitor,
-            metadataSource = metadataSource
+            metadataSource = metadataSource,
+            campusLocationChecker = campusLocationChecker,
+            elapsedMillis = { elapsedTimeMillis }
         )
 
         return countingService

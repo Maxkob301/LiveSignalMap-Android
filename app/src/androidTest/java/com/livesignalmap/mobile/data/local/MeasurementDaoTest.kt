@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.livesignalmap.mobile.data.local.dao.MeasurementDao
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
+import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
+import com.livesignalmap.mobile.domain.model.CampusLocationStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,13 +43,15 @@ class MeasurementDaoTest {
             networkType = "WIFI",
             downloadSpeed = 85.5,
             uploadSpeed = 32.4,
-            ping = 15,
+            latencyMs = 15.375,
             bssid = "00:11:22:33:44:55",
             rssi = -55,
             operator = null,
             auditoriumId = 101L,
             createdAt = 1000000L,
-            syncStatus = "PENDING"
+            syncStatus = MeasurementSyncStatus.PENDING,
+            capturedByApp = true,
+            campusLocationStatus = CampusLocationStatus.INSIDE
         )
 
         dao.insert(measurement)
@@ -65,25 +69,26 @@ class MeasurementDaoTest {
             networkType = "MOBILE",
             downloadSpeed = 45.0,
             uploadSpeed = 12.0,
-            ping = 30,
+            latencyMs = null,
             bssid = null,
             rssi = null,
             operator = "TestOperator",
             auditoriumId = 102L,
             createdAt = 2000000L,
-            syncStatus = "PENDING"
+            syncStatus = MeasurementSyncStatus.PENDING
         )
 
         dao.insert(measurement)
 
         dao.updateSyncStatus(
             id = "test-002",
-            status = "SYNCED"
+            status = MeasurementSyncStatus.SYNCED
         )
 
         val updated = dao.getById("test-002")
 
-        assertEquals("SYNCED", updated?.syncStatus)
+        assertEquals(MeasurementSyncStatus.SYNCED, updated?.syncStatus)
+        assertEquals(null, updated?.latencyMs)
     }
 
     @Test
@@ -93,23 +98,27 @@ class MeasurementDaoTest {
             networkType = "WIFI",
             downloadSpeed = 60.0,
             uploadSpeed = 20.0,
-            ping = 18,
-            bssid = null,
+            latencyMs = 18.0,
+            bssid = "00:11:22:33:44:55",
             rssi = -60,
             operator = null,
             auditoriumId = 103L,
             createdAt = 3000000L,
-            syncStatus = "PENDING"
+            syncStatus = MeasurementSyncStatus.PENDING,
+            capturedByApp = true,
+            campusLocationStatus = CampusLocationStatus.INSIDE
         )
 
         val synced = pending.copy(
             id = "test-004",
             createdAt = 4000000L,
-            syncStatus = "SYNCED"
+            syncStatus = MeasurementSyncStatus.SYNCED
         )
 
         dao.insert(pending)
         dao.insert(synced)
+        dao.insert(pending.copy(id = "legacy-pending", capturedByApp = false))
+        dao.insert(pending.copy(id = "old-v2", campusLocationStatus = null))
 
         val results = dao.getPending()
 

@@ -1,47 +1,61 @@
 package com.livesignalmap.mobile.ui.measurement
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
+import com.livesignalmap.mobile.data.repository.toMeasurementEntity
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
+import com.livesignalmap.mobile.domain.service.CampusLocationChecker
+import com.livesignalmap.mobile.domain.model.CampusLocationCheck
+import com.livesignalmap.mobile.domain.model.CampusLocationStatus
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.logging.Logger
 import com.livesignalmap.mobile.domain.model.MeasurementNetworkValidationResult
 import com.livesignalmap.mobile.domain.model.LiveSignalMeasurementResult
-import com.livesignalmap.mobile.domain.model.NetworkTransport
+import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import com.livesignalmap.mobile.domain.validation.MeasurementNetworkValidator
 import com.livesignalmap.mobile.domain.exception.MeasurementRateLimitedException
 import com.livesignalmap.mobile.domain.exception.NetworkChangedException
 import com.livesignalmap.mobile.domain.service.MeasurementNetworkGuard
 import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.util.UUID
 
 class MeasurementViewModel(
     private val repository: MeasurementRepository,
     private val speedTestService: SpeedTestService,
     private val networkMonitor: NetworkMonitor,
     private val metadataSource: MeasurementMetadataSource,
-    private val now: () -> Instant = Instant::now
+    private val campusLocationChecker: CampusLocationChecker,
+    private val now: () -> Instant = Instant::now,
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime
 ) : ViewModel() {
 
     private val networkGuard = MeasurementNetworkGuard(
         networkMonitor = networkMonitor
     )
     private var measurementJob: Job? = null
+    private var localConfirmation: CompletableDeferred<Unit>? = null
 
     private val _speedTestState =
         MutableStateFlow<SpeedTestState>(SpeedTestState.Idle)
@@ -49,18 +63,22 @@ class MeasurementViewModel(
     val speedTestState: StateFlow<SpeedTestState> =
         _speedTestState.asStateFlow()
 
-    val measurements: StateFlow<List<MeasurementEntity>> =
-        repository.measurements.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptyList()
-        )
+    private val _historyUnavailable = MutableStateFlow(false)
+    val historyUnavailable: StateFlow<Boolean> = _historyUnavailable.asStateFlow()
 
-    fun canRequestWifiMetadataPermission(): Boolean {
-        val state = networkMonitor.getCurrentState()
-        return state.transport == NetworkTransport.WIFI &&
-            MeasurementNetworkValidator.validate(state) == MeasurementNetworkValidationResult.ALLOWED
-    }
+    val measurements: StateFlow<List<MeasurementEntity>> =
+        repository.measurements
+            .onEach { _historyUnavailable.value = false }
+            .catch { _historyUnavailable.value = true }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptyList()
+            )
+
+    fun canRequestLocationPermission(): Boolean =
+        MeasurementNetworkValidator.validate(networkMonitor.getCurrentState()) ==
+            MeasurementNetworkValidationResult.ALLOWED
 
     fun startMeasurement(auditoriumId: Long? = null) {
         if (measurementJob?.isCompleted == false) return
@@ -87,6 +105,11 @@ class MeasurementViewModel(
 
                     return@launch
                 }
+
+                _speedTestState.value = SpeedTestState.CheckingLocation
+                val location = campusLocationChecker.check().at(elapsedMillis())
+                confirmLocalIfNeeded(location)
+                ensureActive()
 
                 val initialState =
                     networkGuard.captureInitialState()
@@ -116,6 +139,12 @@ class MeasurementViewModel(
                 ) {
                     metadataSource.withSession(initialState) { session ->
                         currentCoroutineContext().ensureActive()
+                        val currentLocation = location.at(elapsedMillis())
+                        if (location.status == CampusLocationStatus.INSIDE) {
+                            confirmLocalIfNeeded(currentLocation)
+                            _speedTestState.value = SpeedTestState.Running
+                        }
+                        currentCoroutineContext().ensureActive()
                         val startedAt = now()
                         val speedTest = speedTestService.measure()
                         currentCoroutineContext().ensureActive()
@@ -124,19 +153,27 @@ class MeasurementViewModel(
                             transport = initialState.transport,
                             metadata = session.verify(),
                             auditoriumId = auditoriumId,
-                            startedAt = startedAt
+                            startedAt = startedAt,
+                            campusLocationStatus = currentLocation.status,
+                            campusLocationReason = currentLocation.reason
                         )
                     }
                 }
 
                 ensureActive()
 
-                _speedTestState.value = SpeedTestState.Success(
-                    result
-                )
+                // После начала записи дожидаемся её результата даже при отмене замера.
+                withContext(NonCancellable) {
+                    _speedTestState.value = SpeedTestState.Saving
+                    val entity = result.toMeasurementEntity(UUID.randomUUID().toString())
+                    val savedStatus = saveResult(entity)
+                    _speedTestState.value = SpeedTestState.Success(result, savedStatus, entity.localOnlyReason)
+                }
 
             } catch (e: CancellationException) {
-                _speedTestState.value = SpeedTestState.Idle
+                if (_speedTestState.value !is SpeedTestState.Success) {
+                    _speedTestState.value = SpeedTestState.Idle
+                }
 
                 throw e
 
@@ -189,6 +226,35 @@ class MeasurementViewModel(
         measurementJob?.cancel()
     }
 
+    fun confirmLocalMeasurement() {
+        localConfirmation?.complete(Unit)
+    }
+
+    private suspend fun confirmLocalIfNeeded(check: CampusLocationCheck) {
+        if (check.status == CampusLocationStatus.INSIDE) return
+        val confirmation = CompletableDeferred<Unit>()
+        localConfirmation = confirmation
+        _speedTestState.value = SpeedTestState.ConfirmLocal(check)
+        try {
+            confirmation.await()
+        } finally {
+            localConfirmation = null
+        }
+    }
+
+    private suspend fun saveResult(entity: MeasurementEntity): MeasurementSyncStatus? {
+        return try {
+            repository.saveMeasurement(entity)
+            entity.syncStatus
+        } catch (_: Exception) {
+            // Если ответ о записи потерян, сверяем уже созданный UUID без повторной вставки.
+            runCatching { repository.getMeasurementById(entity.id) }
+                .getOrNull()
+                ?.takeIf { it == entity }
+                ?.syncStatus
+        }
+    }
+
     /**
      * Преобразует результат проверки сетевого подключения
      * в сообщение об ошибке для пользователя.
@@ -225,7 +291,8 @@ class MeasurementViewModel(
             repository: MeasurementRepository,
             speedTestService: SpeedTestService,
             networkMonitor: NetworkMonitor,
-            metadataSource: MeasurementMetadataSource
+            metadataSource: MeasurementMetadataSource,
+            campusLocationChecker: CampusLocationChecker
         ): ViewModelProvider.Factory {
 
             return object : ViewModelProvider.Factory {
@@ -244,7 +311,8 @@ class MeasurementViewModel(
                         repository = repository,
                         speedTestService = speedTestService,
                         networkMonitor = networkMonitor,
-                        metadataSource = metadataSource
+                        metadataSource = metadataSource,
+                        campusLocationChecker = campusLocationChecker
                     ) as T
                 }
             }

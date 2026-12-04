@@ -13,13 +13,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.livesignalmap.mobile.LiveSignalMapApplication
+import com.livesignalmap.mobile.data.FloorMapLoader
+import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
+import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 
 private enum class MainTab {
@@ -29,23 +34,49 @@ private enum class MainTab {
 
 @Composable
 fun MainScreen() {
-    var selectedTab by rememberSaveable {
-        mutableStateOf(MainTab.MAP)
-    }
-
-    val stateHolder = rememberSaveableStateHolder()
+    val heatmapViewModel: HeatmapViewModel = viewModel()
 
     val application = LocalContext.current.applicationContext
             as LiveSignalMapApplication
+    val regions = remember(application) { FloorMapLoader.loadRegions(application) }
 
     val measurementViewModel: MeasurementViewModel = viewModel(
         factory = MeasurementViewModel.factory(
             repository = application.measurementRepository,
             speedTestService = application.speedTestService,
             networkMonitor = application.networkMonitor,
-            metadataSource = application.measurementMetadataSource
+            metadataSource = application.measurementMetadataSource,
+            campusLocationChecker = application.campusLocationChecker
         )
     )
+
+    MainScreen(regions, heatmapViewModel, measurementViewModel)
+}
+
+@Composable
+internal fun MainScreen(
+    regions: List<FloorRegion>,
+    heatmapViewModel: HeatmapViewModel,
+    measurementViewModel: MeasurementViewModel
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(MainTab.MAP) }
+    var selectedRegionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val heatmapState by heatmapViewModel.uiState.collectAsStateWithLifecycle()
+    val regionsById = remember(regions) { regions.associateBy { it.id } }
+    val mappings = heatmapState.directory.mappings
+    val mappingsByRegion = remember(mappings) {
+        mappings.associateBy { it.regionId }
+    }
+    val selectedRegion = selectedRegionId?.let(regionsById::get)
+    val selectedAuditorium = selectedRegion?.let { it.toAuditoriumSelection(mappingsByRegion[it.id]) }
+    val auditoriumLabels = remember(regionsById, mappingsByRegion) {
+        mappingsByRegion.values.mapNotNull { mapping ->
+            regionsById[mapping.regionId]?.toAuditoriumSelection(mapping)?.label
+                ?.let { label -> mapping.auditoriumId to label }
+        }.toMap()
+    }
+    val stateHolder = rememberSaveableStateHolder()
+    val openMeasurements = { selectedTab = MainTab.MEASUREMENTS }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -69,9 +100,7 @@ fun MainScreen() {
 
                 NavigationBarItem(
                     selected = selectedTab == MainTab.MEASUREMENTS,
-                    onClick = {
-                        selectedTab = MainTab.MEASUREMENTS
-                    },
+                    onClick = openMeasurements,
                     icon = {
                         Icon(
                             imageVector = Icons.Default.Speed,
@@ -96,17 +125,34 @@ fun MainScreen() {
             when (selectedTab) {
                 MainTab.MAP -> {
                     HeatmapScreen(
-                        modifier = screenModifier
+                        modifier = screenModifier,
+                        heatmapViewModel = heatmapViewModel,
+                        regions = regions,
+                        selectedRegion = selectedRegion,
+                        onRegionSelection = { selectedRegionId = it?.id },
+                        onMeasureAuditorium = openMeasurements
                     )
                 }
 
                 MainTab.MEASUREMENTS -> {
                     MeasurementScreen(
                         viewModel = measurementViewModel,
-                        modifier = screenModifier
+                        modifier = screenModifier,
+                        auditorium = selectedAuditorium,
+                        auditoriumLabels = auditoriumLabels,
+                        directoryNotice = heatmapState.directory.noticeFor(selectedRegion?.id),
+                        onRetryDirectory = heatmapViewModel::loadAuditoriumDirectory,
+                        onClearAuditorium = { selectedRegionId = null }
                     )
                 }
             }
         }
     }
 }
+
+internal data class AuditoriumSelection(val auditoriumId: Long?, val label: String?)
+
+private fun FloorRegion.toAuditoriumSelection(mapping: AuditoriumMapRegionDto?) = AuditoriumSelection(
+    auditoriumId = mapping?.auditoriumId,
+    label = number?.takeIf { it.isNotBlank() } ?: mapping?.roomCode?.takeIf { it.isNotBlank() }
+)

@@ -7,5 +7,7 @@ data class LiveSignalMeasurementResult(
     val transport: NetworkTransport,
     val metadata: MeasurementMetadata,
     val auditoriumId: Long?,
-    val startedAt: Instant
+    val startedAt: Instant,
+    val campusLocationStatus: CampusLocationStatus,
+    val campusLocationReason: LocalOnlyReason?
 )

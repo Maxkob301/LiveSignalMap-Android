@@ -20,13 +20,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livesignalmap.mobile.ui.components.NetworkModeSelector
 import com.livesignalmap.mobile.ui.model.NetworkMode
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
-import com.livesignalmap.mobile.data.FloorMapLoader
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
@@ -35,19 +35,13 @@ import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
 @Composable
 fun HeatmapScreen(
     modifier: Modifier = Modifier,
-    heatmapViewModel: HeatmapViewModel = viewModel()
+    heatmapViewModel: HeatmapViewModel,
+    regions: List<FloorRegion>,
+    selectedRegion: FloorRegion?,
+    onRegionSelection: (FloorRegion?) -> Unit,
+    onMeasureAuditorium: () -> Unit
 ) {
     val uiState by heatmapViewModel.uiState.collectAsStateWithLifecycle()
-
-    val context = LocalContext.current
-
-    val regions = remember(context) {
-        FloorMapLoader.loadRegions(context)
-    }
-
-    var selectedRegionId by rememberSaveable {
-        mutableStateOf<String?>(null)
-    }
 
     var selectedNetworkMode by rememberSaveable {
         mutableStateOf(NetworkMode.WIFI)
@@ -57,10 +51,8 @@ fun HeatmapScreen(
         mutableStateOf<String?>(null)
     }
 
-    val selectedRegion = remember(selectedRegionId, regions) {
-        regions.firstOrNull { it.id == selectedRegionId }
-    }
-
+    val selectedRegionId = selectedRegion?.id
+    val mapRegions = uiState.directory.mappings
     val displayedRegion = remember(displayedRegionId, regions) {
         regions.firstOrNull { it.id == displayedRegionId }
     }
@@ -69,48 +61,48 @@ fun HeatmapScreen(
     val regionColors = remember(
         uiState.wifiData,
         uiState.mobileData,
-        uiState.mapRegions,
+        mapRegions,
         selectedNetworkMode
     ) {
         when (selectedNetworkMode) {
             NetworkMode.WIFI -> HeatmapColorMapper.forWifi(
                 measurements = uiState.wifiData,
-                regions = uiState.mapRegions
+                regions = mapRegions
             )
 
             NetworkMode.MOBILE -> HeatmapColorMapper.forMobile(
                 measurements = uiState.mobileData,
-                regions = uiState.mapRegions
+                regions = mapRegions
             )
         }
     }
 
 
-    val selectedAuditoriumId = remember(
+    val displayedAuditoriumId = remember(
         displayedRegion?.id,
-        uiState.mapRegions
+        mapRegions
     ) {
-        uiState.mapRegions
+        mapRegions
             .firstOrNull { it.regionId == displayedRegion?.id }
             ?.auditoriumId
     }
 
 
     val selectedWifiData = remember(
-        selectedAuditoriumId,
+        displayedAuditoriumId,
         uiState.wifiData
     ) {
         uiState.wifiData.firstOrNull {
-            it.auditoriumId == selectedAuditoriumId
+            it.auditoriumId == displayedAuditoriumId
         }
     }
 
     val selectedMobileData = remember(
-        selectedAuditoriumId,
+        displayedAuditoriumId,
         uiState.mobileData
     ) {
         uiState.mobileData.filter {
-            it.auditoriumId == selectedAuditoriumId
+            it.auditoriumId == displayedAuditoriumId
         }
     }
 
@@ -121,11 +113,11 @@ fun HeatmapScreen(
     ) {
         InteractiveFloorPlan(
             regions = regions,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("floor_plan"),
             selectedRegionId = selectedRegionId,
             regionColors = regionColors,
             onRegionSelected = { region ->
-                selectedRegionId = region?.id
+                onRegionSelection(region)
 
                 if (region != null) {
                     displayedRegionId = region.id
@@ -145,12 +137,7 @@ fun HeatmapScreen(
         )
 
 
-        HeatmapStatusPanel(
-            isLoading = uiState.isLoading,
-            error = uiState.error,
-            onRetry = {
-                heatmapViewModel.loadHeatmap()
-            },
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -158,8 +145,26 @@ fun HeatmapScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 76.dp
-                )
-        )
+                ),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            uiState.directory.noticeFor(selectedRegionId)?.let { notice ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Box(Modifier.padding(12.dp)) {
+                        AuditoriumDirectoryMessage(notice, heatmapViewModel::loadAuditoriumDirectory)
+                    }
+                }
+            }
+            HeatmapStatusPanel(
+                isLoading = uiState.isLoading,
+                error = uiState.error,
+                onRetry = heatmapViewModel::loadHeatmap,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
 
         AnimatedVisibility(
@@ -189,14 +194,18 @@ fun HeatmapScreen(
             )
         ) {
             displayedRegion?.let { region ->
+                val measureAction = onMeasureAuditorium.takeIf {
+                    selectedRegionId == region.id
+                }
 
                 AuditoriumInfoPanel(
                     region = region,
                     wifiData = selectedWifiData,
                     mobileData = selectedMobileData,
                     onClose = {
-                        selectedRegionId = null
+                        onRegionSelection(null)
                     },
+                    onMeasure = measureAction,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -212,6 +221,7 @@ private fun AuditoriumInfoPanel(
     wifiData: WifiHeatmapDto?,
     mobileData: List<MobileHeatmapDto>,
     onClose: () -> Unit,
+    onMeasure: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -256,6 +266,12 @@ private fun AuditoriumInfoPanel(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Закрыть"
                     )
+                }
+            }
+
+            onMeasure?.let {
+                Button(onClick = it) {
+                    Text(stringResource(R.string.measurement_open_for_auditorium))
                 }
             }
 

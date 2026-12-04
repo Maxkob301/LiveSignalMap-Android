@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
+import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -22,7 +23,7 @@ interface MeasurementDao {
 
     @Query("""
         SELECT * FROM measurements
-        WHERE syncStatus = 'PENDING'
+        WHERE syncStatus = 'PENDING' AND capturedByApp = 1 AND campusLocationStatus = 'INSIDE'
         ORDER BY createdAt ASC
     """)
     suspend fun getPending(): List<MeasurementEntity>
@@ -34,7 +35,7 @@ interface MeasurementDao {
     """)
     suspend fun updateSyncStatus(
         id: String,
-        status: String
+        status: MeasurementSyncStatus
     )
 
     @Query("""

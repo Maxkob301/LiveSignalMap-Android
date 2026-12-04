@@ -1,3 +1,7 @@
+import com.android.build.api.variant.BuildConfigField
+import java.io.Serializable
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -21,6 +25,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "LIVE_SIGNAL_MAP_BASE_URL", "\"http://10.0.2.2:8081/\"")
+        }
         release {
             optimization {
                 enable = false
@@ -53,6 +60,31 @@ android {
                     org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             }
         }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val releaseBaseUrl = providers.gradleProperty("livesignalmap.releaseBaseUrl")
+            .orElse("")
+            .map(ReleaseBaseUrlField())
+        requireNotNull(variant.buildConfigFields).put("LIVE_SIGNAL_MAP_BASE_URL", releaseBaseUrl)
+    }
+}
+
+class ReleaseBaseUrlField : Transformer<BuildConfigField<Serializable>, String>, Serializable {
+    override fun transform(value: String): BuildConfigField<Serializable> {
+        require(value.isNotBlank()) {
+            "Для Release задайте HTTPS-адрес через -Plivesignalmap.releaseBaseUrl."
+        }
+        val uri = runCatching { URI(value.trim()) }.getOrNull()
+        require(uri != null && uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
+            uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
+        ) {
+            "livesignalmap.releaseBaseUrl должен быть HTTPS-адресом без учётных данных, запроса и фрагмента."
+        }
+        val url = uri.toASCIIString().trimEnd('/') + "/"
+        return BuildConfigField("String", "\"$url\"", null)
     }
 }
 

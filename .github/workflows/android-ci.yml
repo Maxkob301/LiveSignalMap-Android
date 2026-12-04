@@ -1,0 +1,85 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle cache and validate Wrapper
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          validate-wrappers: true
+
+      - name: Install Android SDK packages
+        id: sdk
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            'platforms;android-37.0' 'build-tools;36.0.0'
+
+      - name: Assemble debug APK
+        id: assemble
+        run: bash ./gradlew :app:assembleDebug --console=plain
+
+      - name: Run JVM unit tests
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: bash ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Run Android Lint
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: bash ./gradlew :app:lintDebug --console=plain
+
+      - name: Upload debug APK
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload JVM test reports
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: jvm-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Android Lint reports
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-lint-reports
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+          retention-days: 7

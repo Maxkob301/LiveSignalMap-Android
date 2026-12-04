@@ -36,6 +36,7 @@ import org.junit.Test
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import java.net.InetAddress
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -52,9 +53,11 @@ class MeasurementSynchronizerTest {
 
     @Before
     fun setUp() {
-        server.start()
+        // После обрыва OkHttp откладывает неудачный маршрут. У тестового сервера только один адрес.
+        val host = "127.0.0.1"
+        server.start(InetAddress.getByName(host), 0)
         sender = MeasurementSender(
-            Retrofit.Builder().baseUrl(server.url("/"))
+            Retrofit.Builder().baseUrl("http://$host:${server.port}/")
                 .client(newMeasurementHttpClient().newBuilder().callTimeout(3, TimeUnit.SECONDS).build())
                 .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
                 .build().create(MeasurementApi::class.java)

@@ -1,0 +1,140 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "f51ec304c4eda5f1fd394c683e49dda1",
+    "entities": [
+      {
+        "tableName": "measurements",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `networkType` TEXT NOT NULL, `downloadSpeed` REAL NOT NULL, `uploadSpeed` REAL NOT NULL, `latencyMs` REAL, `bssid` TEXT, `rssi` INTEGER, `operator` TEXT, `auditoriumId` INTEGER, `createdAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `capturedByApp` INTEGER NOT NULL DEFAULT 0, `campusLocationStatus` TEXT, `localOnlyReason` TEXT, `serverMappingStatus` TEXT, `syncFailure` TEXT, `syncAttempts` INTEGER NOT NULL DEFAULT 0, `nextSyncAttemptAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "networkType",
+            "columnName": "networkType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "downloadSpeed",
+            "columnName": "downloadSpeed",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "uploadSpeed",
+            "columnName": "uploadSpeed",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latencyMs",
+            "columnName": "latencyMs",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bssid",
+            "columnName": "bssid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rssi",
+            "columnName": "rssi",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "operator",
+            "columnName": "operator",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "auditoriumId",
+            "columnName": "auditoriumId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncStatus",
+            "columnName": "syncStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "capturedByApp",
+            "columnName": "capturedByApp",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "campusLocationStatus",
+            "columnName": "campusLocationStatus",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "localOnlyReason",
+            "columnName": "localOnlyReason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serverMappingStatus",
+            "columnName": "serverMappingStatus",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "syncFailure",
+            "columnName": "syncFailure",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "syncAttempts",
+            "columnName": "syncAttempts",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "nextSyncAttemptAt",
+            "columnName": "nextSyncAttemptAt",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_measurements_syncStatus_nextSyncAttemptAt_createdAt",
+            "unique": false,
+            "columnNames": [
+              "syncStatus",
+              "nextSyncAttemptAt",
+              "createdAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_measurements_syncStatus_nextSyncAttemptAt_createdAt` ON `${TABLE_NAME}` (`syncStatus`, `nextSyncAttemptAt`, `createdAt`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f51ec304c4eda5f1fd394c683e49dda1')"
+    ]
+  }
+}

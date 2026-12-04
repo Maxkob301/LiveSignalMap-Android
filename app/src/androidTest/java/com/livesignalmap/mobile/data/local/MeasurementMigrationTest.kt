@@ -49,7 +49,7 @@ class MeasurementMigrationTest {
             }
 
             val database = Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
             try {
                 val dao = database.measurementDao()
@@ -129,7 +129,7 @@ class MeasurementMigrationTest {
                 db.version = 2
             }
             val database = Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
             try {
                 val dao = database.measurementDao()
@@ -147,4 +147,64 @@ class MeasurementMigrationTest {
             context.deleteDatabase(name)
         }
     }
+
+    @Test
+    fun preservesVerifiedV3QueueAndInitializesDeliveryFields() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "measurement-v3-${UUID.randomUUID()}.db"
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+                db.execSQL(
+                    """
+                    CREATE TABLE measurements (
+                        id TEXT NOT NULL PRIMARY KEY, networkType TEXT NOT NULL,
+                        downloadSpeed REAL NOT NULL, uploadSpeed REAL NOT NULL, latencyMs REAL,
+                        bssid TEXT, rssi INTEGER, operator TEXT, auditoriumId INTEGER,
+                        createdAt INTEGER NOT NULL, syncStatus TEXT NOT NULL,
+                        capturedByApp INTEGER NOT NULL DEFAULT 0, campusLocationStatus TEXT, localOnlyReason TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
+                db.execSQL("INSERT INTO room_master_table VALUES (42, '083ce9c0c937413db31caae3efaac305')")
+                db.execSQL(
+                    """
+                    INSERT INTO measurements VALUES
+                    ('pending', 'WIFI', 45.125, 12.875, NULL, 'aa:bb:cc:dd:ee:ff',
+                        -65, NULL, 101, 1000000, 'PENDING', 1, 'INSIDE', NULL),
+                    ('unverified', 'WIFI', 45.125, 12.875, NULL, 'aa:bb:cc:dd:ee:ff',
+                        -65, NULL, 101, 1000000, 'PENDING', 0, NULL, NULL),
+                    ('local', 'WIFI', 45.125, 12.875, NULL, 'aa:bb:cc:dd:ee:ff',
+                        -65, NULL, 101, 1000000, 'LOCAL_ONLY', 1, 'OUTSIDE', 'OUTSIDE_CAMPUS')
+                    """.trimIndent()
+                )
+                db.version = 3
+            }
+            val database = Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(MIGRATION_3_4).build()
+            try {
+                val all = database.measurementDao()
+                val queue = database.measurementSyncDao()
+                val pending = queue.getDue(1, 10).single()
+                assertEquals("pending", pending.id)
+                assertEquals(0, pending.syncAttempts)
+                assertEquals(0L, pending.nextSyncAttemptAt)
+                assertNull(pending.serverMappingStatus)
+                assertNull(pending.syncFailure)
+                assertNull(pending.latencyMs)
+                assertEquals(45.125, pending.downloadSpeed, 0.0)
+                assertEquals(MeasurementSyncStatus.LOCAL_ONLY, all.getById("local")?.syncStatus)
+                assertEquals(MeasurementSyncStatus.PENDING, all.getById("unverified")?.syncStatus)
+                assertEquals(1, queue.claim("pending", 0, 1, 30001))
+                assertEquals(0, queue.claim("pending", 0, 1, 30001))
+                assertTrue(queue.getDue(30000, 10).isEmpty())
+                assertEquals(30001L, queue.getNextAttemptAt())
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
 }

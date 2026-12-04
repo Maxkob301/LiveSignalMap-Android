@@ -27,8 +27,8 @@
     <string name="measurement_save_unconfirmed">Не удалось подтвердить сохранение измерения</string>
     <string name="measurement_status_local">Только на устройстве</string>
     <string name="measurement_status_pending">Ожидает отправки</string>
-    <string name="measurement_status_synced">Синхронизировано</string>
-    <string name="measurement_status_failed">Ошибка синхронизации</string>
+    <string name="measurement_status_synced">Отправлено</string>
+    <string name="measurement_status_failed">Не удалось отправить</string>
     <string name="measurement_legacy_pending">Только на устройстве · нет подтверждения происхождения или местоположения</string>
     <string name="measurement_checking_location">Проверяем местоположение…</string>
     <string name="measurement_outside_title">Вы вне территории корпуса</string>
@@ -47,4 +47,17 @@
     <string name="measurement_history">История измерений</string>
     <string name="measurement_history_empty">История измерений пока пуста</string>
     <string name="measurement_history_unavailable">Не удалось загрузить историю измерений</string>
+    <string name="measurement_sent_unmapped">Измерение сохранено на сервере, но пока не участвует в тепловой карте.</string>
+    <string name="measurement_retry_upload">Повторить отправку</string>
+    <string name="measurement_retry_schedule_failed">Не удалось запланировать отправку.</string>
+    <string name="measurement_sync_invalid">Сервер отклонил данные измерения.</string>
+    <string name="measurement_sync_conflict">На сервере уже есть другое измерение с таким идентификатором.</string>
+    <string name="measurement_sync_auditorium">Аудитория не найдена на сервере.</string>
+    <string name="measurement_sync_authorization">Сервер ограничил доступ к отправке измерений.</string>
+    <string name="measurement_sync_endpoint">На сервере недоступен приём измерений.</string>
+    <string name="measurement_sync_rejected">Сервер не принял запрос.</string>
+    <string name="measurement_sync_rate_limited">Сервер ограничил частоту отправки.</string>
+    <string name="measurement_sync_server">При отправке произошла ошибка сервера.</string>
+    <string name="measurement_sync_network">Не удалось связаться с сервером.</string>
+    <string name="measurement_sync_unconfirmed">Не удалось подтвердить, что сервер сохранил измерение.</string>
 </resources>

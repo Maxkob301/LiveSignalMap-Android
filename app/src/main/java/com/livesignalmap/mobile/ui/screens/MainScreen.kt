@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.work.await
 import com.livesignalmap.mobile.LiveSignalMapApplication
 import com.livesignalmap.mobile.data.FloorMapLoader
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
@@ -46,7 +47,13 @@ fun MainScreen() {
             speedTestService = application.speedTestService,
             networkMonitor = application.networkMonitor,
             metadataSource = application.measurementMetadataSource,
-            campusLocationChecker = application.campusLocationChecker
+            campusLocationChecker = application.campusLocationChecker,
+            enqueueMeasurementRetry = { measurement ->
+                val failure = measurement.syncFailure
+                if (failure != null && application.measurementSynchronizer.requeue(measurement.id, failure)) {
+                    application.measurementSyncWork.enqueue().await()
+                }
+            }
         )
     )
 

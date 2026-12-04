@@ -48,7 +48,8 @@ class MeasurementViewModel(
     private val metadataSource: MeasurementMetadataSource,
     private val campusLocationChecker: CampusLocationChecker,
     private val now: () -> Instant = Instant::now,
-    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {}
 ) : ViewModel() {
 
     private val networkGuard = MeasurementNetworkGuard(
@@ -65,6 +66,22 @@ class MeasurementViewModel(
 
     private val _historyUnavailable = MutableStateFlow(false)
     val historyUnavailable: StateFlow<Boolean> = _historyUnavailable.asStateFlow()
+
+    private val _retryScheduleFailed = MutableStateFlow(false)
+    val retryScheduleFailed: StateFlow<Boolean> = _retryScheduleFailed.asStateFlow()
+
+    fun retryMeasurementSync(measurement: MeasurementEntity) {
+        viewModelScope.launch {
+            _retryScheduleFailed.value = false
+            try {
+                enqueueMeasurementRetry(measurement)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _retryScheduleFailed.value = true
+            }
+        }
+    }
 
     val measurements: StateFlow<List<MeasurementEntity>> =
         repository.measurements
@@ -292,7 +309,8 @@ class MeasurementViewModel(
             speedTestService: SpeedTestService,
             networkMonitor: NetworkMonitor,
             metadataSource: MeasurementMetadataSource,
-            campusLocationChecker: CampusLocationChecker
+            campusLocationChecker: CampusLocationChecker,
+            enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {}
         ): ViewModelProvider.Factory {
 
             return object : ViewModelProvider.Factory {
@@ -312,7 +330,8 @@ class MeasurementViewModel(
                         speedTestService = speedTestService,
                         networkMonitor = networkMonitor,
                         metadataSource = metadataSource,
-                        campusLocationChecker = campusLocationChecker
+                        campusLocationChecker = campusLocationChecker,
+                        enqueueMeasurementRetry = enqueueMeasurementRetry
                     ) as T
                 }
             }

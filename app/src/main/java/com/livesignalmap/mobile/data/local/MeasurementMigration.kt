@@ -46,3 +46,16 @@ internal val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("ALTER TABLE measurements ADD COLUMN localOnlyReason TEXT")
     }
 }
+
+internal val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE measurements ADD COLUMN serverMappingStatus TEXT")
+        db.execSQL("ALTER TABLE measurements ADD COLUMN syncFailure TEXT")
+        db.execSQL("ALTER TABLE measurements ADD COLUMN syncAttempts INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE measurements ADD COLUMN nextSyncAttemptAt INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE INDEX index_measurements_syncStatus_nextSyncAttemptAt_createdAt " +
+                "ON measurements (syncStatus, nextSyncAttemptAt, createdAt)"
+        )
+    }
+}

@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
+import com.livesignalmap.mobile.domain.model.MeasurementMappingStatus
+import com.livesignalmap.mobile.domain.model.MeasurementSyncFailure
 import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import com.livesignalmap.mobile.domain.model.CampusLocationStatus
 import com.livesignalmap.mobile.domain.model.LocalOnlyReason
@@ -65,6 +67,7 @@ internal fun MeasurementScreen(
         .collectAsStateWithLifecycle()
 
     val historyUnavailable by viewModel.historyUnavailable.collectAsStateWithLifecycle()
+    val retryScheduleFailed by viewModel.retryScheduleFailed.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
     val zone = ZoneId.systemDefault()
     val dateTimeFormatter = remember(locale, zone) {
@@ -179,6 +182,7 @@ internal fun MeasurementScreen(
                 text = stringResource(R.string.measurement_history),
                 style = MaterialTheme.typography.titleLarge
             )
+            if (retryScheduleFailed) Text(stringResource(R.string.measurement_retry_schedule_failed))
             when {
                 historyUnavailable -> Text(stringResource(R.string.measurement_history_unavailable))
                 measurements.isEmpty() -> Text(stringResource(R.string.measurement_history_empty))
@@ -189,7 +193,8 @@ internal fun MeasurementScreen(
                 measurement,
                 locale,
                 dateTimeFormatter,
-                measurement.auditoriumId?.let(auditoriumLabels::get)
+                measurement.auditoriumId?.let(auditoriumLabels::get),
+                onRetry = { viewModel.retryMeasurementSync(measurement) }
             )
         }
     }
@@ -281,7 +286,8 @@ private fun MeasurementHistoryRow(
     measurement: MeasurementEntity,
     locale: Locale,
     formatter: DateTimeFormatter,
-    auditoriumLabel: String?
+    auditoriumLabel: String?,
+    onRetry: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -313,6 +319,21 @@ private fun MeasurementHistoryRow(
             }
             Text(status)
             measurement.localOnlyReason?.let { Text(localOnlyReasonText(it)) }
+            if (measurement.syncStatus == MeasurementSyncStatus.SYNCED &&
+                measurement.serverMappingStatus == MeasurementMappingStatus.UNMAPPED
+            ) {
+                Text(stringResource(R.string.measurement_sent_unmapped))
+            }
+            if (measurement.syncStatus == MeasurementSyncStatus.FAILED) {
+                measurement.syncFailure?.let { failure ->
+                    Text(syncFailureText(failure))
+                    if (eligiblePending && failure.canRetryManually) {
+                        TextButton(onClick = onRetry) {
+                            Text(stringResource(R.string.measurement_retry_upload))
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -331,6 +352,24 @@ private fun syncStatusText(status: MeasurementSyncStatus): String = stringResour
         MeasurementSyncStatus.PENDING -> R.string.measurement_status_pending
         MeasurementSyncStatus.SYNCED -> R.string.measurement_status_synced
         MeasurementSyncStatus.FAILED -> R.string.measurement_status_failed
+    }
+)
+
+@Composable
+private fun syncFailureText(failure: MeasurementSyncFailure): String = stringResource(
+    when (failure) {
+        MeasurementSyncFailure.INVALID_MEASUREMENT -> R.string.measurement_sync_invalid
+        MeasurementSyncFailure.ID_CONFLICT -> R.string.measurement_sync_conflict
+        MeasurementSyncFailure.AUDITORIUM_NOT_FOUND -> R.string.measurement_sync_auditorium
+        MeasurementSyncFailure.AUTHORIZATION -> R.string.measurement_sync_authorization
+        MeasurementSyncFailure.ENDPOINT_UNAVAILABLE -> R.string.measurement_sync_endpoint
+        MeasurementSyncFailure.NON_RETRYABLE_HTTP -> R.string.measurement_sync_rejected
+        MeasurementSyncFailure.RATE_LIMITED -> R.string.measurement_sync_rate_limited
+        MeasurementSyncFailure.TEMPORARY_SERVER_ERROR,
+        MeasurementSyncFailure.SERVER_ERROR -> R.string.measurement_sync_server
+        MeasurementSyncFailure.NETWORK_ERROR -> R.string.measurement_sync_network
+        MeasurementSyncFailure.INVALID_RECEIPT,
+        MeasurementSyncFailure.UNCONFIRMED -> R.string.measurement_sync_unconfirmed
     }
 )
 

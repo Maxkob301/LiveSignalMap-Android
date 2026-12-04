@@ -5,18 +5,15 @@ import androidx.compose.ui.graphics.Color
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
+import com.livesignalmap.mobile.ui.theme.HeatmapColors
 
 object HeatmapColorMapper {
 
-    private val goodColor = Color(0xFF4CAF50)
-    private val mediumColor = Color(0xFFFFC107)
-    private val poorColor = Color(0xFFF44336)
-
     private fun colorForSpeed(speed: Double): Color {
         return when {
-            speed >= 50.0 -> goodColor
-            speed >= 20.0 -> mediumColor
-            else -> poorColor
+            speed >= 50.0 -> HeatmapColors.Good
+            speed >= 20.0 -> HeatmapColors.Medium
+            else -> HeatmapColors.Poor
         }
     }
 

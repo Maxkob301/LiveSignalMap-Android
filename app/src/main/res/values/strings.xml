@@ -1,4 +1,20 @@
 <resources>
+    <string name="map_heading">Карта сети</string>
+    <string name="map_building_floor">Стромынка, 20 • 1 этаж</string>
+    <string name="map_room">Помещение %1$s</string>
+    <string name="map_close_room">Закрыть</string>
+    <string name="map_no_measurements">Нет измерений</string>
+    <string name="measurement_heading">Измерение скорости</string>
+    <string name="measurement_connection">Подключение</string>
+    <string name="measurement_disconnected">Нет подключения</string>
+    <string name="measurement_start">Начать измерение</string>
+    <string name="measurement_again">Повторить измерение</string>
+    <string name="measurement_running">Выполняется измерение…</string>
+    <string name="measurement_download_label">Загрузка</string>
+    <string name="measurement_upload_label">Отдача</string>
+    <string name="measurement_latency_label">Задержка</string>
+    <string name="measurement_mbps">Мбит/с</string>
+    <string name="measurement_ms">мс</string>
     <string name="app_name">LiveSignalMap</string>
     <string name="measurement_no_data">Нет данных</string>
     <string name="measurement_wifi">Wi-Fi</string>
@@ -10,9 +26,6 @@
     <string name="measurement_operator">Оператор: %1$s</string>
     <string name="measurement_auditorium">Аудитория: %1$s</string>
     <string name="measurement_started_at">Начало измерения (UTC): %1$s</string>
-    <string name="measurement_download">Загрузка: %1$s Мбит/с</string>
-    <string name="measurement_upload">Отдача: %1$s Мбит/с</string>
-    <string name="measurement_latency">Задержка: %1$s</string>
     <string name="measurement_open_for_auditorium">Перейти к измерению</string>
     <string name="measurement_selected_auditorium">Аудитория для нового замера: %1$s</string>
     <string name="measurement_without_auditorium">Измерение без аудитории</string>

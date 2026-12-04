@@ -2,12 +2,16 @@ package com.livesignalmap.mobile.ui.screens
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +30,7 @@ import com.livesignalmap.mobile.LiveSignalMapApplication
 import com.livesignalmap.mobile.data.FloorMapLoader
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.FloorRegion
+import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 
 private enum class MainTab {
@@ -57,14 +62,16 @@ fun MainScreen() {
         )
     )
 
-    MainScreen(regions, heatmapViewModel, measurementViewModel)
+    val networkState by application.networkMonitor.networkState.collectAsStateWithLifecycle()
+    MainScreen(regions, heatmapViewModel, measurementViewModel, networkState)
 }
 
 @Composable
 internal fun MainScreen(
     regions: List<FloorRegion>,
     heatmapViewModel: HeatmapViewModel,
-    measurementViewModel: MeasurementViewModel
+    measurementViewModel: MeasurementViewModel,
+    networkState: NetworkState = NetworkState.UNKNOWN
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.MAP) }
     var selectedRegionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -88,40 +95,12 @@ internal fun MainScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == MainTab.MAP,
-                    onClick = {
-                        selectedTab = MainTab.MAP
-                    },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Map,
-                            contentDescription = null
-                        )
-                    },
-                    label = {
-                        Text("Карта")
-                    }
-                )
-
-                NavigationBarItem(
-                    selected = selectedTab == MainTab.MEASUREMENTS,
-                    onClick = openMeasurements,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Speed,
-                            contentDescription = null
-                        )
-                    },
-                    label = {
-                        Text("Измерения")
-                    }
-                )
+            Column {
+                HorizontalDivider()
+                MainNavigation(selectedTab, { selectedTab = MainTab.MAP }, openMeasurements)
             }
         }
     ) { innerPadding ->
-
         val screenModifier = Modifier
             .fillMaxSize()
             .padding(innerPadding)
@@ -146,6 +125,7 @@ internal fun MainScreen(
                         viewModel = measurementViewModel,
                         modifier = screenModifier,
                         auditorium = selectedAuditorium,
+                        networkState = networkState,
                         auditoriumLabels = auditoriumLabels,
                         directoryNotice = heatmapState.directory.noticeFor(selectedRegion?.id),
                         onRetryDirectory = heatmapViewModel::loadAuditoriumDirectory,
@@ -154,6 +134,34 @@ internal fun MainScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MainNavigation(selectedTab: MainTab, onMap: () -> Unit, onMeasurements: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = colors.onPrimaryContainer,
+        selectedTextColor = colors.onSurface,
+        indicatorColor = colors.primaryContainer,
+        unselectedIconColor = colors.onSurfaceVariant,
+        unselectedTextColor = colors.onSurfaceVariant
+    )
+    NavigationBar(containerColor = colors.surface) {
+        NavigationBarItem(
+            selected = selectedTab == MainTab.MAP,
+            onClick = onMap,
+            icon = { Icon(Icons.Default.Map, contentDescription = null) },
+            label = { Text("Карта") },
+            colors = itemColors
+        )
+        NavigationBarItem(
+            selected = selectedTab == MainTab.MEASUREMENTS,
+            onClick = onMeasurements,
+            icon = { Icon(Icons.Default.Speed, contentDescription = null) },
+            label = { Text("Измерения") },
+            colors = itemColors
+        )
     }
 }
 

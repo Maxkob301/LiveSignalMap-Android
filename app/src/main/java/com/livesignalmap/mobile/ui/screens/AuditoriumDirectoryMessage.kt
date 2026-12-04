@@ -1,11 +1,9 @@
 package com.livesignalmap.mobile.ui.screens
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.livesignalmap.mobile.R
+import com.livesignalmap.mobile.ui.components.SignalNotice
 
 @Composable
 internal fun AuditoriumDirectoryMessage(notice: AuditoriumDirectoryNotice, onRetry: () -> Unit) {
@@ -14,12 +12,11 @@ internal fun AuditoriumDirectoryMessage(notice: AuditoriumDirectoryNotice, onRet
         AuditoriumDirectoryNotice.FAILED -> R.string.auditorium_directory_failed
         AuditoriumDirectoryNotice.MISSING -> R.string.auditorium_directory_missing
     }
-    Column {
-        Text(stringResource(message))
-        if (notice == AuditoriumDirectoryNotice.FAILED) {
-            TextButton(onClick = onRetry) {
-                Text(stringResource(R.string.auditorium_directory_retry))
-            }
-        }
-    }
+    val failed = notice == AuditoriumDirectoryNotice.FAILED
+    SignalNotice(
+        message = stringResource(message),
+        isError = failed,
+        actionLabel = if (failed) stringResource(R.string.auditorium_directory_retry) else null,
+        onAction = onRetry
+    )
 }

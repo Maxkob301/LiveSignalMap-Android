@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -24,6 +25,7 @@ import com.livesignalmap.mobile.data.FloorMapLoader
 import kotlin.math.min
 import com.livesignalmap.mobile.data.model.FloorRegion
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import android.graphics.Paint
@@ -117,9 +119,10 @@ fun InteractiveFloorPlan(
             )
         )
     }
-    val labelPaint = remember {
+    val colors = MaterialTheme.colorScheme
+    val labelPaint = remember(colors.onSurface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.BLACK
+            color = colors.onSurface.toArgb()
             textAlign = Paint.Align.CENTER
             typeface = android.graphics.Typeface.create(
                 android.graphics.Typeface.DEFAULT,
@@ -299,9 +302,9 @@ fun InteractiveFloorPlan(
             val heatmapColor = regionColors[region.id]
 
             val fillColor = when {
-                isSelected -> Color(0xFF2196F3).copy(alpha = 0.45f)
+                isSelected -> colors.primary.copy(alpha = 0.32f)
                 heatmapColor != null -> heatmapColor.copy(alpha = 0.55f)
-                else -> Color(0xFF4A90E2).copy(alpha = 0.15f)
+                else -> colors.primary.copy(alpha = 0.11f)
             }
 
             drawPath(
@@ -313,9 +316,9 @@ fun InteractiveFloorPlan(
             drawPath(
                 path = path,
                 color = if (isSelected) {
-                    Color(0xFF1565C0)
+                    colors.primary
                 } else {
-                    Color(0xFF263238)
+                    colors.outline
                 },
                 style = Stroke(
                     width = if (isSelected) 3.dp.toPx() else 1.5.dp.toPx()

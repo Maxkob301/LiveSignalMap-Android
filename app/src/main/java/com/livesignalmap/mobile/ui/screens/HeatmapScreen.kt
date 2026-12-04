@@ -1,36 +1,41 @@
-
 package com.livesignalmap.mobile.ui.screens
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.SignalCellularAlt
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.livesignalmap.mobile.data.model.FloorRegion
-import com.livesignalmap.mobile.ui.components.InteractiveFloorPlan
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.livesignalmap.mobile.ui.components.NetworkModeSelector
-import com.livesignalmap.mobile.ui.model.NetworkMode
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livesignalmap.mobile.R
+import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
+import com.livesignalmap.mobile.ui.components.InteractiveFloorPlan
+import com.livesignalmap.mobile.ui.components.NetworkModeSelector
+import com.livesignalmap.mobile.ui.components.ScreenHeading
+import com.livesignalmap.mobile.ui.components.SignalLoading
+import com.livesignalmap.mobile.ui.components.SignalNotice
 import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
-
+import com.livesignalmap.mobile.ui.model.NetworkMode
+import com.livesignalmap.mobile.ui.theme.SignalSpacing
+import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 
 @Composable
 fun HeatmapScreen(
@@ -42,178 +47,96 @@ fun HeatmapScreen(
     onMeasureAuditorium: () -> Unit
 ) {
     val uiState by heatmapViewModel.uiState.collectAsStateWithLifecycle()
-
-    var selectedNetworkMode by rememberSaveable {
-        mutableStateOf(NetworkMode.WIFI)
-    }
-
-    var displayedRegionId by rememberSaveable {
-        mutableStateOf<String?>(null)
-    }
+    var selectedNetworkMode by rememberSaveable { mutableStateOf(NetworkMode.WIFI) }
+    var displayedRegionId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val selectedRegionId = selectedRegion?.id
     val mapRegions = uiState.directory.mappings
     val displayedRegion = remember(displayedRegionId, regions) {
         regions.firstOrNull { it.id == displayedRegionId }
     }
-
-
-    val regionColors = remember(
-        uiState.wifiData,
-        uiState.mobileData,
-        mapRegions,
-        selectedNetworkMode
-    ) {
+    val regionColors = remember(uiState.wifiData, uiState.mobileData, mapRegions, selectedNetworkMode) {
         when (selectedNetworkMode) {
-            NetworkMode.WIFI -> HeatmapColorMapper.forWifi(
-                measurements = uiState.wifiData,
-                regions = mapRegions
-            )
-
-            NetworkMode.MOBILE -> HeatmapColorMapper.forMobile(
-                measurements = uiState.mobileData,
-                regions = mapRegions
-            )
+            NetworkMode.WIFI -> HeatmapColorMapper.forWifi(uiState.wifiData, mapRegions)
+            NetworkMode.MOBILE -> HeatmapColorMapper.forMobile(uiState.mobileData, mapRegions)
         }
     }
-
-
-    val displayedAuditoriumId = remember(
-        displayedRegion?.id,
-        mapRegions
-    ) {
-        mapRegions
-            .firstOrNull { it.regionId == displayedRegion?.id }
-            ?.auditoriumId
+    val displayedAuditoriumId = remember(displayedRegion?.id, mapRegions) {
+        mapRegions.firstOrNull { it.regionId == displayedRegion?.id }?.auditoriumId
+    }
+    val selectedWifiData = remember(displayedAuditoriumId, uiState.wifiData) {
+        uiState.wifiData.firstOrNull { it.auditoriumId == displayedAuditoriumId }
+    }
+    val selectedMobileData = remember(displayedAuditoriumId, uiState.mobileData) {
+        uiState.mobileData.filter { it.auditoriumId == displayedAuditoriumId }
     }
 
-
-    val selectedWifiData = remember(
-        displayedAuditoriumId,
-        uiState.wifiData
+    Column(
+        modifier = modifier.padding(horizontal = SignalSpacing.Large).padding(bottom = SignalSpacing.Medium),
+        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
     ) {
-        uiState.wifiData.firstOrNull {
-            it.auditoriumId == displayedAuditoriumId
-        }
-    }
-
-    val selectedMobileData = remember(
-        displayedAuditoriumId,
-        uiState.mobileData
-    ) {
-        uiState.mobileData.filter {
-            it.auditoriumId == displayedAuditoriumId
-        }
-    }
-
-
-
-    Box(
-        modifier = modifier.fillMaxSize()
-    ) {
-        InteractiveFloorPlan(
-            regions = regions,
-            modifier = Modifier.fillMaxSize().testTag("floor_plan"),
-            selectedRegionId = selectedRegionId,
-            regionColors = regionColors,
-            onRegionSelected = { region ->
-                onRegionSelection(region)
-
-                if (region != null) {
-                    displayedRegionId = region.id
-                }
-            }
+        ScreenHeading(
+            title = stringResource(R.string.map_heading),
+            subtitle = stringResource(R.string.map_building_floor),
+            modifier = Modifier.padding(top = SignalSpacing.Large)
         )
-
         NetworkModeSelector(
             selectedMode = selectedNetworkMode,
-            onModeSelected = { mode ->
-                selectedNetworkMode = mode
-            },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+            onModeSelected = { selectedNetworkMode = it }
         )
 
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 76.dp
-                ),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Surface(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            uiState.directory.noticeFor(selectedRegionId)?.let { notice ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val panelHeight = maxHeight * 0.72f
+                val noticeHeight = maxHeight * 0.45f
+                InteractiveFloorPlan(
+                    regions = regions,
+                    modifier = Modifier.fillMaxSize().testTag("floor_plan"),
+                    selectedRegionId = selectedRegionId,
+                    regionColors = regionColors,
+                    onRegionSelected = { region ->
+                        onRegionSelection(region)
+                        if (region != null) displayedRegionId = region.id
+                    }
+                )
+
+                Column(
+                    Modifier.fillMaxWidth().padding(SignalSpacing.Small)
+                        .heightIn(max = noticeHeight).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
                 ) {
-                    Box(Modifier.padding(12.dp)) {
-                        AuditoriumDirectoryMessage(notice, heatmapViewModel::loadAuditoriumDirectory)
+                    uiState.directory.noticeFor(selectedRegionId)?.let {
+                        AuditoriumDirectoryMessage(it, heatmapViewModel::loadAuditoriumDirectory)
+                    }
+                    HeatmapStatusPanel(uiState.isLoading, uiState.error, heatmapViewModel::loadHeatmap)
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = selectedRegion != null,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut()
+                ) {
+                    displayedRegion?.let { region ->
+                        AuditoriumInfoPanel(
+                            region = region,
+                            wifiData = selectedWifiData,
+                            mobileData = selectedMobileData,
+                            onClose = { onRegionSelection(null) },
+                            onMeasure = onMeasureAuditorium.takeIf { selectedRegionId == region.id },
+                            modifier = Modifier.padding(SignalSpacing.Small).heightIn(max = panelHeight)
+                        )
                     }
                 }
-            }
-            HeatmapStatusPanel(
-                isLoading = uiState.isLoading,
-                error = uiState.error,
-                onRetry = heatmapViewModel::loadHeatmap,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-
-        AnimatedVisibility(
-            visible = selectedRegion != null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
-
-            enter = slideInVertically(
-                initialOffsetY = { fullHeight -> fullHeight },
-                animationSpec = tween(
-                    durationMillis = 280,
-                    easing = FastOutSlowInEasing
-                )
-            ) + fadeIn(
-                animationSpec = tween(durationMillis = 220)
-            ),
-
-            exit = slideOutVertically(
-                targetOffsetY = { fullHeight -> fullHeight },
-                animationSpec = tween(
-                    durationMillis = 220,
-                    easing = FastOutSlowInEasing
-                )
-            ) + fadeOut(
-                animationSpec = tween(durationMillis = 180)
-            )
-        ) {
-            displayedRegion?.let { region ->
-                val measureAction = onMeasureAuditorium.takeIf {
-                    selectedRegionId == region.id
-                }
-
-                AuditoriumInfoPanel(
-                    region = region,
-                    wifiData = selectedWifiData,
-                    mobileData = selectedMobileData,
-                    onClose = {
-                        onRegionSelection(null)
-                    },
-                    onMeasure = measureAction,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
             }
         }
     }
 }
-
 
 @Composable
 private fun AuditoriumInfoPanel(
@@ -228,226 +151,117 @@ private fun AuditoriumInfoPanel(
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = SignalSpacing.Tiny
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(SignalSpacing.Medium),
+            verticalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
         ) {
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "ВЫБРАННОЕ ПОМЕЩЕНИЕ",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Text(
-                        text = region.number?.let { "Помещение $it" }
-                            ?: "Помещение без номера",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-
-                    Text(
-                        text = "Первый этаж",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = region.number?.let { stringResource(R.string.map_room, it) }
+                        ?: stringResource(R.string.measurement_unnamed_room),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge
+                )
                 IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Закрыть"
-                    )
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.map_close_room))
                 }
             }
-
             onMeasure?.let {
-                Button(onClick = it) {
+                Button(onClick = it, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.measurement_open_for_auditorium))
                 }
             }
-
             HorizontalDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(24.dp)
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Wifi,
-                            contentDescription = null
-                        )
-                        Text(
-                            text = "Wi-Fi",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                    }
-
-
-                    if (wifiData != null && wifiData.measurementCount > 0) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "↓ ${wifiData.avgDownloadSpeed ?: "—"} Мбит/с",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-
-                            Text(
-                                text = "↑ ${wifiData.avgUploadSpeed ?: "—"} Мбит/с",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-
-                            Text(
-                                text = "Ping: ${wifiData.avgPing ?: "—"} мс",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-
-                            Text(
-                                text = "Замеров: ${wifiData.measurementCount}",
-                                style = MaterialTheme.typography.labelSmall
-                            )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wifi: @Composable (Modifier) -> Unit = { columnModifier ->
+                    NetworkStats(Icons.Default.Wifi, stringResource(R.string.measurement_wifi), columnModifier) {
+                        if (wifiData != null && wifiData.measurementCount > 0) {
+                            MapMetrics(wifiData.avgDownloadSpeed, wifiData.avgUploadSpeed, wifiData.avgPing)
+                            Text("Замеров: ${wifiData.measurementCount}", style = MaterialTheme.typography.labelMedium)
+                        } else {
+                            NoMapMeasurements()
                         }
-                    } else {
-                        Text(
-                            text = "Нет измерений",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
-
                 }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SignalCellularAlt,
-                            contentDescription = null
-                        )
-                        Text(
-                            text = "Мобильная сеть",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                    }
-
-
-                    if (mobileData.isNotEmpty()) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            mobileData.forEach { measurement ->
-                                Column {
-                                    Text(
-                                        text = measurement.operator,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-
-                                    Text(
-                                        text = "↓ ${measurement.avgDownloadSpeed ?: "—"} Мбит/с",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-
-                                    Text(
-                                        text = "↑ ${measurement.avgUploadSpeed ?: "—"} Мбит/с",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-
-                                    Text(
-                                        text = "Ping: ${measurement.avgPing ?: "—"} мс",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
+                val mobile: @Composable (Modifier) -> Unit = { columnModifier ->
+                    NetworkStats(Icons.Default.SignalCellularAlt, stringResource(R.string.measurement_cellular), columnModifier) {
+                        if (mobileData.isEmpty()) NoMapMeasurements()
+                        mobileData.forEach { measurement ->
+                            Text(measurement.operator, style = MaterialTheme.typography.labelLarge)
+                            MapMetrics(measurement.avgDownloadSpeed, measurement.avgUploadSpeed, measurement.avgPing)
                         }
-                    } else {
-                        Text(
-                            text = "Нет измерений",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
-
+                }
+                if (maxWidth >= 320.dp && LocalDensity.current.fontScale <= 1.25f) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)) {
+                        wifi(Modifier.weight(1f))
+                        mobile(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Large)) {
+                        wifi(Modifier.fillMaxWidth())
+                        mobile(Modifier.fillMaxWidth())
+                    }
                 }
             }
         }
     }
 }
-
 
 @Composable
-private fun HeatmapStatusPanel(
-    isLoading: Boolean,
-    error: String?,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+private fun NetworkStats(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier,
+    content: @Composable ColumnScope.() -> Unit
 ) {
-    if (!isLoading && error == null) return
-
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
-        shadowElevation = 4.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (isLoading) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp
-                    )
-
-                    Text(
-                        text = "Загрузка измерений...",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            } else if (error != null) {
-                Text(
-                    text = "Не удалось загрузить измерения",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-
-                Text(
-                    text = "Сервер недоступен. План этажа продолжает работать.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-
-                TextButton(onClick = onRetry) {
-                    Text("Повторить")
-                }
+    Surface(modifier, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(SignalSpacing.Medium), verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(SignalSpacing.Icon), tint = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.titleSmall)
             }
+            content()
         }
     }
 }
 
+@Composable
+private fun MapMetrics(download: Double?, upload: Double?, ping: Double?) {
+    Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+        Text("↓ ${download ?: "—"} Мбит/с", style = MaterialTheme.typography.bodyMedium)
+        Text("↑ ${upload ?: "—"} Мбит/с", style = MaterialTheme.typography.bodyMedium)
+        Text("Ping: ${ping ?: "—"} мс", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun NoMapMeasurements() {
+    Text(
+        stringResource(R.string.map_no_measurements),
+        style = MaterialTheme.typography.bodySmall,
+        color = LocalSignalColors.current.mutedOnTint
+    )
+}
+
+@Composable
+private fun HeatmapStatusPanel(isLoading: Boolean, error: String?, onRetry: () -> Unit) {
+    if (isLoading) {
+        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+            SignalLoading("Загрузка измерений…", Modifier.padding(SignalSpacing.Medium))
+        }
+    } else if (error != null) {
+        SignalNotice(
+            "Не удалось загрузить измерения. Сервер недоступен. План этажа продолжает работать.",
+            isError = true,
+            actionLabel = stringResource(R.string.auditorium_directory_retry),
+            onAction = onRetry
+        )
+    }
+}

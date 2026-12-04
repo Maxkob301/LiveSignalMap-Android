@@ -14,10 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.measurement.SpeedTestState
+import java.util.Locale
 
 @Composable
 fun MeasurementScreen(
@@ -68,18 +70,19 @@ fun MeasurementScreen(
             }
 
             is SpeedTestState.Success -> {
+                val locale = LocalConfiguration.current.locales[0]
+                    ?: Locale.getDefault(Locale.Category.FORMAT)
+
                 Text(
-                    text = "Загрузка: ${state.result.downloadMbps} Мбит/с"
+                    text = "Загрузка: ${formatMeasurementValue(state.result.downloadMbps, locale)} Мбит/с"
                 )
 
                 Text(
-                    text = "Отдача: ${state.result.uploadMbps} Мбит/с"
+                    text = "Отдача: ${formatMeasurementValue(state.result.uploadMbps, locale)} Мбит/с"
                 )
 
                 Text(
-                    text = state.result.latencyMs?.let {
-                        "Задержка: $it мс"
-                    } ?: "Задержка недоступна"
+                    text = "Задержка: ${formatMeasurementLatency(state.result.latencyMs, locale)}"
                 )
 
                 Button(
@@ -113,3 +116,9 @@ fun MeasurementScreen(
         )
     }
 }
+
+internal fun formatMeasurementValue(value: Double, locale: Locale): String =
+    String.format(locale, "%.2f", value)
+
+internal fun formatMeasurementLatency(value: Double?, locale: Locale): String =
+    value?.let { "${formatMeasurementValue(it, locale)} мс" } ?: "Нет данных"

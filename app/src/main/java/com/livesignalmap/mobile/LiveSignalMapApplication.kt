@@ -10,7 +10,9 @@ import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7LocateClient
 import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7SpeedTestService
 import com.livesignalmap.mobile.data.speedtest.ndt7.download.Ndt7DownloadClient
 import com.livesignalmap.mobile.data.speedtest.ndt7.upload.Ndt7UploadClient
+import com.livesignalmap.mobile.data.network.AndroidMeasurementMetadataSource
 import com.livesignalmap.mobile.data.network.AndroidNetworkMonitor
+import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
 
 class LiveSignalMapApplication : Application() {
@@ -38,5 +40,8 @@ class LiveSignalMapApplication : Application() {
     }
     val networkMonitor: NetworkMonitor by lazy {
         AndroidNetworkMonitor(applicationContext)
+    }
+    val measurementMetadataSource: MeasurementMetadataSource by lazy {
+        AndroidMeasurementMetadataSource(applicationContext)
     }
 }

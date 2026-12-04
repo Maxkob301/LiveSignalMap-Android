@@ -10,6 +10,7 @@ import com.livesignalmap.mobile.domain.service.SpeedTestService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,16 +20,22 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.logging.Logger
 import com.livesignalmap.mobile.domain.model.MeasurementNetworkValidationResult
+import com.livesignalmap.mobile.domain.model.LiveSignalMeasurementResult
+import com.livesignalmap.mobile.domain.model.NetworkTransport
 import com.livesignalmap.mobile.domain.validation.MeasurementNetworkValidator
 import com.livesignalmap.mobile.domain.exception.MeasurementRateLimitedException
 import com.livesignalmap.mobile.domain.exception.NetworkChangedException
 import com.livesignalmap.mobile.domain.service.MeasurementNetworkGuard
+import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import kotlinx.coroutines.isActive
+import java.time.Instant
 
 class MeasurementViewModel(
     private val repository: MeasurementRepository,
     private val speedTestService: SpeedTestService,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val metadataSource: MeasurementMetadataSource,
+    private val now: () -> Instant = Instant::now
 ) : ViewModel() {
 
     private val networkGuard = MeasurementNetworkGuard(
@@ -49,7 +56,13 @@ class MeasurementViewModel(
             initialValue = emptyList()
         )
 
-    fun startMeasurement() {
+    fun canRequestWifiMetadataPermission(): Boolean {
+        val state = networkMonitor.getCurrentState()
+        return state.transport == NetworkTransport.WIFI &&
+            MeasurementNetworkValidator.validate(state) == MeasurementNetworkValidationResult.ALLOWED
+    }
+
+    fun startMeasurement(auditoriumId: Long? = null) {
         if (measurementJob?.isCompleted == false) return
 
         measurementJob = viewModelScope.launch(
@@ -101,7 +114,19 @@ class MeasurementViewModel(
                 val result = networkGuard.executeWhileStable(
                     initialState = initialState
                 ) {
-                    speedTestService.measure()
+                    metadataSource.withSession(initialState) { session ->
+                        currentCoroutineContext().ensureActive()
+                        val startedAt = now()
+                        val speedTest = speedTestService.measure()
+                        currentCoroutineContext().ensureActive()
+                        LiveSignalMeasurementResult(
+                            speedTest = speedTest,
+                            transport = initialState.transport,
+                            metadata = session.verify(),
+                            auditoriumId = auditoriumId,
+                            startedAt = startedAt
+                        )
+                    }
                 }
 
                 ensureActive()
@@ -199,7 +224,8 @@ class MeasurementViewModel(
         fun factory(
             repository: MeasurementRepository,
             speedTestService: SpeedTestService,
-            networkMonitor: NetworkMonitor
+            networkMonitor: NetworkMonitor,
+            metadataSource: MeasurementMetadataSource
         ): ViewModelProvider.Factory {
 
             return object : ViewModelProvider.Factory {
@@ -217,7 +243,8 @@ class MeasurementViewModel(
                     return MeasurementViewModel(
                         repository = repository,
                         speedTestService = speedTestService,
-                        networkMonitor = networkMonitor
+                        networkMonitor = networkMonitor,
+                        metadataSource = metadataSource
                     ) as T
                 }
             }

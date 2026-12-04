@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">LiveSignalMap</string>
+    <string name="measurement_no_data">Нет данных</string>
+    <string name="measurement_wifi">Wi-Fi</string>
+    <string name="measurement_cellular">Мобильная сеть</string>
+    <string name="measurement_network">Подключение: %1$s</string>
+    <string name="measurement_bssid">BSSID: %1$s</string>
+    <string name="measurement_rssi">RSSI: %1$s</string>
+    <string name="measurement_dbm">%1$d dBm</string>
+    <string name="measurement_operator">Оператор: %1$s</string>
+    <string name="measurement_auditorium">Аудитория: %1$s</string>
+    <string name="measurement_started_at">Начало измерения (UTC): %1$s</string>
 </resources>

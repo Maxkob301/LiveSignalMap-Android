@@ -42,7 +42,8 @@ fun MainScreen() {
         factory = MeasurementViewModel.factory(
             repository = application.measurementRepository,
             speedTestService = application.speedTestService,
-            networkMonitor = application.networkMonitor
+            networkMonitor = application.networkMonitor,
+            metadataSource = application.measurementMetadataSource
         )
     )
 

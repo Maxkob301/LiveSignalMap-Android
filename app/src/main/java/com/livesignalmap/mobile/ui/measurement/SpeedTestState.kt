@@ -1,6 +1,6 @@
 package com.livesignalmap.mobile.ui.measurement
 
-import com.livesignalmap.mobile.domain.model.SpeedTestResult
+import com.livesignalmap.mobile.domain.model.LiveSignalMeasurementResult
 
 sealed interface SpeedTestState {
 
@@ -9,7 +9,7 @@ sealed interface SpeedTestState {
     data object Running : SpeedTestState
 
     data class Success(
-        val result: SpeedTestResult
+        val result: LiveSignalMeasurementResult
     ) : SpeedTestState
 
     data class Error(

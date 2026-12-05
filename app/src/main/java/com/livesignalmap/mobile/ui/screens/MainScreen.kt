@@ -7,6 +7,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -23,19 +24,24 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.work.await
 import com.livesignalmap.mobile.LiveSignalMapApplication
+import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.FloorMapLoader
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
+import com.livesignalmap.mobile.ui.statistics.StatisticsScreen
+import com.livesignalmap.mobile.ui.statistics.StatisticsViewModel
 
 private enum class MainTab {
     MAP,
-    MEASUREMENTS
+    MEASUREMENTS,
+    STATISTICS
 }
 
 @Composable
@@ -97,7 +103,7 @@ internal fun MainScreen(
         bottomBar = {
             Column {
                 HorizontalDivider()
-                MainNavigation(selectedTab, { selectedTab = MainTab.MAP }, openMeasurements)
+                MainNavigation(selectedTab, { selectedTab = it })
             }
         }
     ) { innerPadding ->
@@ -132,13 +138,19 @@ internal fun MainScreen(
                         onClearAuditorium = { selectedRegionId = null }
                     )
                 }
+                MainTab.STATISTICS -> {
+                    val statistics = viewModel<StatisticsViewModel> {
+                        StatisticsViewModel(measurementViewModel.measurementHistory)
+                    }
+                    StatisticsScreen(statistics, measurementViewModel, auditoriumLabels, openMeasurements, screenModifier)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MainNavigation(selectedTab: MainTab, onMap: () -> Unit, onMeasurements: () -> Unit) {
+private fun MainNavigation(selectedTab: MainTab, onTab: (MainTab) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = colors.onPrimaryContainer,
@@ -150,16 +162,23 @@ private fun MainNavigation(selectedTab: MainTab, onMap: () -> Unit, onMeasuremen
     NavigationBar(containerColor = colors.surface) {
         NavigationBarItem(
             selected = selectedTab == MainTab.MAP,
-            onClick = onMap,
+            onClick = { onTab(MainTab.MAP) },
             icon = { Icon(Icons.Default.Map, contentDescription = null) },
             label = { Text("Карта") },
             colors = itemColors
         )
         NavigationBarItem(
             selected = selectedTab == MainTab.MEASUREMENTS,
-            onClick = onMeasurements,
+            onClick = { onTab(MainTab.MEASUREMENTS) },
             icon = { Icon(Icons.Default.Speed, contentDescription = null) },
             label = { Text("Измерения") },
+            colors = itemColors
+        )
+        NavigationBarItem(
+            selected = selectedTab == MainTab.STATISTICS,
+            onClick = { onTab(MainTab.STATISTICS) },
+            icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
+            label = { Text(stringResource(R.string.statistics_title)) },
             colors = itemColors
         )
     }

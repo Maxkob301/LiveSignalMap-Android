@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.Icons
@@ -35,7 +34,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
@@ -67,9 +64,7 @@ import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
 import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 
 @Composable
@@ -83,21 +78,10 @@ internal fun MeasurementScreen(
     onRetryDirectory: () -> Unit,
     onClearAuditorium: () -> Unit
 ) {
-    val measurements by viewModel.measurements
-        .collectAsStateWithLifecycle()
-
     val speedTestState by viewModel.speedTestState
         .collectAsStateWithLifecycle()
 
-    val historyUnavailable by viewModel.historyUnavailable.collectAsStateWithLifecycle()
-    val retryScheduleFailed by viewModel.retryScheduleFailed.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
-    val zone = ZoneId.systemDefault()
-    val dateTimeFormatter = remember(locale, zone) {
-        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-            .withLocale(locale)
-            .withZone(zone)
-    }
 
     val context = LocalContext.current
     var locationRequested by rememberSaveable { mutableStateOf(false) }
@@ -167,7 +151,7 @@ internal fun MeasurementScreen(
 
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = SignalSpacing.ContentWidth).fillMaxSize().testTag("measurement_list"),
+            modifier = Modifier.widthIn(max = SignalSpacing.ContentWidth).fillMaxSize(),
             contentPadding = PaddingValues(SignalSpacing.Large),
             verticalArrangement = Arrangement.spacedBy(SignalSpacing.Large)
         ) {
@@ -205,28 +189,6 @@ internal fun MeasurementScreen(
             item {
                 MeasurementControls(speedTestState, locale, auditoriumLabels, !waitingForPermission,
                     startMeasurement, viewModel::cancelMeasurement)
-            }
-            item {
-                ScreenHeading(stringResource(R.string.measurement_history))
-            }
-            if (retryScheduleFailed) {
-                item { SignalNotice(stringResource(R.string.measurement_retry_schedule_failed), isError = true) }
-            }
-            if (historyUnavailable || measurements.isEmpty()) {
-                item {
-                    SignalNotice(
-                        stringResource(if (historyUnavailable) R.string.measurement_history_unavailable
-                            else R.string.measurement_history_empty),
-                        isError = historyUnavailable
-                    )
-                }
-            }
-            items(measurements, key = { it.id }) { measurement ->
-                MeasurementHistoryRow(
-                    measurement, locale, dateTimeFormatter,
-                    measurement.auditoriumId?.let(auditoriumLabels::get),
-                    onRetry = { viewModel.retryMeasurementSync(measurement) }
-                )
             }
         }
     }
@@ -399,10 +361,11 @@ private fun MeasurementAction(text: String, enabled: Boolean, onClick: () -> Uni
 
 @Composable
 internal fun MeasurementMetrics(download: Double, upload: Double, latency: Double?, locale: Locale) {
+    fun formatted(value: Double?) = value?.takeIf(Double::isFinite)?.let { formatMeasurementValue(it, locale) }
     val metrics = listOf(
-        Metric(stringResource(R.string.measurement_download_label), formatMeasurementValue(download, locale), stringResource(R.string.measurement_mbps)),
-        Metric(stringResource(R.string.measurement_upload_label), formatMeasurementValue(upload, locale), stringResource(R.string.measurement_mbps)),
-        Metric(stringResource(R.string.measurement_latency_label), latency?.let { formatMeasurementValue(it, locale) }, stringResource(R.string.measurement_ms))
+        Metric(stringResource(R.string.measurement_download_label), formatted(download), stringResource(R.string.measurement_mbps)),
+        Metric(stringResource(R.string.measurement_upload_label), formatted(upload), stringResource(R.string.measurement_mbps)),
+        Metric(stringResource(R.string.measurement_latency_label), formatted(latency), stringResource(R.string.measurement_ms))
     )
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth >= 280.dp && LocalDensity.current.fontScale <= 1.25f) {

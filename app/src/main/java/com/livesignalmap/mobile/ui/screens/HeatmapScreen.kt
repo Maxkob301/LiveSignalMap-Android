@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Wifi
@@ -31,6 +30,7 @@ import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
+import com.livesignalmap.mobile.ui.components.MeasurementPeriodSelector
 import com.livesignalmap.mobile.ui.components.InteractiveFloorPlan
 import com.livesignalmap.mobile.ui.components.NetworkModeSelector
 import com.livesignalmap.mobile.ui.components.ScreenHeading
@@ -156,36 +156,12 @@ private fun HeatmapFilters(
     onPeriod: (MeasurementPeriod) -> Unit,
     onRefresh: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
-        Box(Modifier.weight(1f)) {
-            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(period.label()), Modifier.weight(1f))
-                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-            }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                MeasurementPeriod.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(option.label())) },
-                        onClick = {
-                            expanded = false
-                            onPeriod(option)
-                        }
-                    )
-                }
-            }
-        }
+        MeasurementPeriodSelector(period, onPeriod, Modifier.weight(1f))
         OutlinedIconButton(onClick = onRefresh, enabled = !isLoading) {
             Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.map_refresh))
         }
     }
-}
-
-private fun MeasurementPeriod.label() = when (this) {
-    MeasurementPeriod.LAST_24_HOURS -> R.string.map_period_24_hours
-    MeasurementPeriod.LAST_7_DAYS -> R.string.map_period_7_days
-    MeasurementPeriod.LAST_30_DAYS -> R.string.map_period_30_days
-    MeasurementPeriod.ALL_TIME -> R.string.map_period_all_time
 }
 
 @Composable

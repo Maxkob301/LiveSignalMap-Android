@@ -83,8 +83,10 @@ class MeasurementViewModel(
         }
     }
 
+    internal val measurementHistory = repository.measurements
+
     val measurements: StateFlow<List<MeasurementEntity>> =
-        repository.measurements
+        measurementHistory
             .onEach { _historyUnavailable.value = false }
             .catch { _historyUnavailable.value = true }
             .stateIn(

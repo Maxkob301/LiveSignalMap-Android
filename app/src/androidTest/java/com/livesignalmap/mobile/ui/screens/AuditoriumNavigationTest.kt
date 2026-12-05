@@ -11,12 +11,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -47,6 +51,7 @@ import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.domain.model.NetworkTransport
 import com.livesignalmap.mobile.domain.model.CampusLocationStatus
+import com.livesignalmap.mobile.domain.model.CampusLocationCheck
 import com.livesignalmap.mobile.domain.model.LiveSignalMeasurementResult
 import com.livesignalmap.mobile.domain.model.MeasurementMetadata
 import com.livesignalmap.mobile.domain.model.MeasurementSyncFailure
@@ -59,6 +64,7 @@ import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.measurement.SpeedTestState
 import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -154,8 +160,8 @@ class AuditoriumNavigationTest {
             compact = true,
             onRetry = { retries++ }
         )
-        compose.onNodeWithText("Измерения").performClick()
-        val list = compose.onNodeWithTag("measurement_list")
+        openHistory()
+        val list = compose.onNodeWithTag("statistics_list")
         val locale = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration.locales[0]
         val longValue = formatMeasurementValue(sampleMeasurement().downloadSpeed, locale)
         list.performScrollToNode(hasText(longValue))
@@ -214,7 +220,8 @@ class AuditoriumNavigationTest {
             history = listOf(
                 sampleMeasurement().copy(downloadSpeed = 126.48, uploadSpeed = 34.18, latencyMs = 19.5,
                     syncStatus = MeasurementSyncStatus.SYNCED, syncFailure = null),
-                sampleMeasurement().copy(id = "failed", downloadSpeed = 64.125, createdAt = 1_764_000_000_000L)
+                sampleMeasurement().copy(id = "failed", downloadSpeed = 64.125,
+                    createdAt = System.currentTimeMillis() - 7_200_000)
             ),
             dark = dark,
             withAggregates = true
@@ -236,9 +243,91 @@ class AuditoriumNavigationTest {
         selectedRoom("128")
         compose.onNodeWithText("Начать измерение").assertIsDisplayed()
         saveScreenshot("measurement-$variant")
-        compose.onNodeWithTag("measurement_list").performScrollToNode(hasText("Повторить отправку"))
+        openHistory()
+        compose.onNodeWithTag("statistics_list").performScrollToNode(hasText("Повторить отправку"))
         compose.onNodeWithText("Повторить отправку").assertIsDisplayed()
         saveScreenshot("history-$variant")
+    }
+
+    @Test
+    fun statisticsOverviewChartDetailsAndHistoryInLightTheme() = verifyStatistics(false)
+
+    @Test
+    fun statisticsOverviewChartDetailsAndHistoryInDarkTheme() = verifyStatistics(true)
+
+    @Test
+    fun activeMeasurementSurvivesNavigationAndRefreshesLocalStatistics() {
+        val result = CompletableDeferred<SpeedTestResult>()
+        setScreen(mappings = emptyList(), measure = { result.await() })
+        compose.onNodeWithText("Статистика").performClick()
+        compose.onNodeWithText("История пока пуста").assertIsDisplayed()
+        saveScreenshot("statistics-empty")
+        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.runOnIdle { measurement.startMeasurement() }
+        compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
+        compose.onNodeWithText("Статистика").performClick()
+        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
+        compose.onNodeWithText("Статистика").performClick()
+        result.complete(SpeedTestResult(120.0, 40.0, null))
+        val summary = compose.onNodeWithText("Средняя загрузка")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Средняя загрузка").fetchSemanticsNodes().isNotEmpty() }
+        summary.assertIsDisplayed()
+        compose.onNode(hasText("Измерения") and hasClickAction()).performClick()
+        compose.onNodeWithText("Повторить измерение").assertIsDisplayed()
+    }
+
+    private fun verifyStatistics(dark: Boolean) {
+        val variant = if (dark) "dark" else "light"
+        val locale = if (dark) Locale.forLanguageTag("ru-RU") else Locale.US
+        val now = System.currentTimeMillis()
+        val rows = (0..5).map { i ->
+            sampleMeasurement().copy(
+                id = "stats-$i", downloadSpeed = 64.125 + i * (if (i % 2 == 0) 10 else 4),
+                uploadSpeed = 24.5 + i, latencyMs = if (i % 2 == 0) 15.125 + i else null,
+                syncStatus = if (i == 5) MeasurementSyncStatus.FAILED else MeasurementSyncStatus.SYNCED,
+                createdAt = now - (8 - i) * (8 - i) * 60_000
+            )
+        }
+        setScreen(mappings = listOf(AuditoriumMapRegionDto(3L, "STR20-F1-185", "room-a")),
+            history = rows + rows.first().copy(id = "mobile", networkType = "MOBILE", latencyMs = null),
+            dark = dark, systemLocale = locale)
+        compose.onNodeWithText("Статистика").performClick()
+        val list = compose.onNodeWithTag("statistics_list")
+        list.performScrollToNode(hasText("Средняя загрузка"))
+        compose.onNodeWithText("Средняя загрузка").assertIsDisplayed()
+        saveScreenshot("statistics-overview-$variant")
+        list.performScrollToIndex(5)
+        compose.onNodeWithTag("statistics_chart").performTouchInput { click(center) }
+        list.performScrollToNode(hasTestTag("selected_chart_point"))
+        compose.onNodeWithText("Выбранная точка:", substring = true).assertIsDisplayed()
+        val selected = if (dark) "84,13 Мбит/с" else "84.13 Мбит/с"
+        compose.onNodeWithText("Выбранная точка: $selected", substring = true).assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("moving_average_switch"))
+        compose.onNodeWithTag("moving_average_switch").performClick().assertIsOn()
+        list.performScrollToIndex(5)
+        saveScreenshot("statistics-chart-$variant")
+        list.performScrollToNode(hasText("Расширенная статистика"))
+        compose.onNodeWithText("Расширенная статистика").performClick()
+        list.performScrollToIndex(6)
+        compose.onNodeWithText("Дисперсия").assertIsDisplayed()
+        compose.onNodeWithText("P90").assertIsDisplayed()
+        saveScreenshot("statistics-details-$variant")
+        list.performScrollToNode(hasText("История"))
+        compose.onNodeWithText("История").performClick()
+        list.performScrollToNode(hasText("Повторить отправку"))
+        compose.onNodeWithText("Повторить отправку").assertIsDisplayed()
+        saveScreenshot("statistics-history-$variant")
+        list.performScrollToNode(hasText("Мобильная сеть"))
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        compose.onNodeWithText("Последние 30 дней").performClick()
+        compose.onNodeWithText("Последние 24 часа").performClick()
+        compose.onNodeWithText("Последние 24 часа").assertIsDisplayed()
+    }
+
+    private fun openHistory() {
+        compose.onNodeWithText("Статистика").performClick()
+        compose.onNodeWithText("История").performClick()
     }
 
     private fun selectMappedRoom(regions: List<FloorRegion>, region: FloorRegion) {
@@ -272,7 +361,7 @@ class AuditoriumNavigationTest {
     private fun sampleMeasurement() = MeasurementEntity(
         id = "design-sample", networkType = "WIFI", downloadSpeed = 123456789.12,
         uploadSpeed = 34.18, latencyMs = null, bssid = null, rssi = null, operator = null,
-        auditoriumId = 3L, createdAt = 1_764_100_000_000L, syncStatus = MeasurementSyncStatus.FAILED,
+        auditoriumId = 3L, createdAt = System.currentTimeMillis() - 3_600_000, syncStatus = MeasurementSyncStatus.FAILED,
         capturedByApp = true, campusLocationStatus = CampusLocationStatus.INSIDE,
         syncFailure = MeasurementSyncFailure.NETWORK_ERROR
     )
@@ -284,7 +373,9 @@ class AuditoriumNavigationTest {
         dark: Boolean = false,
         compact: Boolean = false,
         withAggregates: Boolean = false,
-        onRetry: () -> Unit = {}
+        onRetry: () -> Unit = {},
+        measure: (suspend () -> SpeedTestResult)? = null,
+        systemLocale: Locale? = null
     ) {
         database = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext(),
@@ -301,19 +392,21 @@ class AuditoriumNavigationTest {
         measurement = MeasurementViewModel(
             repository = MeasurementRepository(database.measurementDao()),
             speedTestService = object : SpeedTestService {
-                override suspend fun measure(): SpeedTestResult = error("Замер не должен запускаться")
+                override suspend fun measure(): SpeedTestResult = measure?.invoke() ?: error("Unexpected speed test")
             },
             networkMonitor = object : NetworkMonitor {
-                override val networkState = MutableStateFlow(NetworkState.DISCONNECTED)
+                override val networkState = MutableStateFlow(
+                    if (measure == null) NetworkState.DISCONNECTED else NetworkState(1, NetworkTransport.WIFI, true, true, false)
+                )
                 override fun getCurrentState() = networkState.value
             },
             metadataSource = object : MeasurementMetadataSource {
                 override suspend fun <T> withSession(
                     network: NetworkState,
                     operation: suspend (MeasurementMetadataSource.Session) -> T
-                ): T = error("Чтение метаданных не требуется")
+                ): T = operation { MeasurementMetadata(bssid = "02:00:00:00:00:01") }
             },
-            campusLocationChecker = { error("Запрос местоположения не требуется") },
+            campusLocationChecker = { CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE) },
             enqueueMeasurementRetry = { onRetry() }
         )
         compose.runOnUiThread {
@@ -325,7 +418,13 @@ class AuditoriumNavigationTest {
         compose.setContent {
             LiveSignalMapTheme(darkTheme = dark) {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, if (compact) 1.6f else 1f)) {
+                val configuration = android.content.res.Configuration(LocalConfiguration.current).apply {
+                    if (systemLocale != null) setLocale(systemLocale)
+                }
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, if (compact) 1.6f else 1f),
+                    LocalConfiguration provides configuration
+                ) {
                     Box(if (compact) Modifier.width(320.dp) else Modifier) {
                         MainScreen(
                             regions, heatmap, measurement,

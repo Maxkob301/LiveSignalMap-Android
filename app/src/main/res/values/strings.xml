@@ -1,4 +1,5 @@
 <resources>
+    <string name="statistics_title">Статистика</string>
     <string name="map_period_24_hours">Последние 24 часа</string>
     <string name="map_period_7_days">Последние 7 дней</string>
     <string name="map_period_30_days">Последние 30 дней</string>
@@ -72,8 +73,7 @@
     <string name="measurement_location_accuracy">Точности местоположения недостаточно, чтобы определить, с какой стороны границы корпуса вы находитесь.</string>
     <string name="measurement_network_metadata_missing">Для публикации не хватает сведений о сети или аудитории.</string>
     <string name="measurement_invalid_speeds">Скорость выходит за допустимые для публикации пределы.</string>
-    <string name="measurement_history">История измерений</string>
-    <string name="measurement_history_empty">История измерений пока пуста</string>
+    <string name="measurement_history_empty">История пока пуста</string>
     <string name="measurement_history_unavailable">Не удалось загрузить историю измерений</string>
     <string name="measurement_sent_unmapped">Измерение сохранено на сервере, но пока не участвует в тепловой карте.</string>
     <string name="measurement_retry_upload">Повторить отправку</string>

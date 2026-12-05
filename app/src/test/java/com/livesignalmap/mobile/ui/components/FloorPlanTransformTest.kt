@@ -13,6 +13,22 @@ import org.junit.Test
 
 class FloorPlanTransformTest {
     @Test
+    fun cardRevealsOnlyAnObscuredPointAndAllowsPanningAtFitZoom() {
+        val transform = requireNotNull(FloorPlanTransform.fit(
+            Rect(0f, 0f, 400f, 200f), Size(400f, 500f), 24f
+        ))
+        val pan = Offset(0f, 15f)
+        val visible = Offset(100f, 40f)
+        val occluded = Offset(100f, 175f)
+        assertEquals(pan, transform.revealAboveCard(visible, 1f, pan, 160f, 24f))
+        val revealed = transform.revealAboveCard(occluded, 1f, pan, 160f, 24f)
+        assertEquals(316f, transform.toScreen(occluded, 1f, revealed).y, 0.0001f)
+        assertEquals(Offset(0f, -70f), transform.panAfterGesture(
+            Offset.Zero, Offset(0f, -70f), Offset.Zero, 1f, 1f, bottomOcclusion = 160f
+        ))
+    }
+
+    @Test
     fun legacyBoundsHaveTheSameFitAsBefore() {
         val bounds = Rect(756.52f, 459.36f, 1668.82f, 1270.03f)
         val viewport = Size(400f, 600f)

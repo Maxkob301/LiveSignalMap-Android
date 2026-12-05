@@ -35,13 +35,20 @@ internal class FloorPlanTransform private constructor(
         panChange: Offset,
         pan: Offset,
         oldZoom: Float,
-        newZoom: Float
+        newZoom: Float,
+        bottomOcclusion: Float = 0f
     ): Offset {
         val fromCenter = centroid - center
         val proposed = fromCenter - (fromCenter - pan) * (newZoom / oldZoom) + panChange
         val maxX = ((mapSize.width * newZoom - viewport.width) / 2f).coerceAtLeast(0f)
         val maxY = ((mapSize.height * newZoom - viewport.height) / 2f).coerceAtLeast(0f)
-        return Offset(proposed.x.coerceIn(-maxX, maxX), proposed.y.coerceIn(-maxY, maxY))
+        return Offset(proposed.x.coerceIn(-maxX, maxX), proposed.y.coerceIn(-maxY - bottomOcclusion, maxY))
+    }
+
+    fun revealAboveCard(point: Offset, zoom: Float, pan: Offset, bottomOcclusion: Float, margin: Float): Offset {
+        val visibleBottom = (viewport.height - bottomOcclusion - margin).coerceAtLeast(margin)
+        val hiddenDistance = (toScreen(point, zoom, pan).y - visibleBottom).coerceAtLeast(0f)
+        return pan.copy(y = pan.y - hiddenDistance)
     }
 
     companion object {

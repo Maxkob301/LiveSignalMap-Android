@@ -2,6 +2,8 @@ package com.livesignalmap.mobile.ui.screens
 
 import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.HorizontalDivider
@@ -17,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -25,8 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.work.await
@@ -37,6 +45,7 @@ import com.livesignalmap.mobile.data.FloorPlanCatalog
 import com.livesignalmap.mobile.data.FloorPlanLoadResult
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.FloorPlan
+import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
@@ -60,6 +69,7 @@ fun MainScreen() {
             result.errors.forEach { Log.e("FloorMapLoader", it.toString()) }
         }
     }
+    val plans = remember(floorCatalog) { floorCatalog?.plans?.values?.toList().orEmpty() }
 
     val measurementViewModel: MeasurementViewModel = viewModel(
         factory = MeasurementViewModel.factory(
@@ -79,7 +89,7 @@ fun MainScreen() {
 
     val networkState by application.networkMonitor.networkState.collectAsStateWithLifecycle()
     MainScreen(
-        floorCatalog?.plans?.get(FloorPlanCatalog.defaultPlan.key),
+        plans,
         heatmapViewModel,
         measurementViewModel,
         networkState,
@@ -89,14 +99,26 @@ fun MainScreen() {
 
 @Composable
 internal fun MainScreen(
-    plan: FloorPlan?,
+    plans: List<FloorPlan>,
     heatmapViewModel: HeatmapViewModel,
     measurementViewModel: MeasurementViewModel,
     networkState: NetworkState = NetworkState.UNKNOWN,
     planLoading: Boolean = false
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.MAP) }
+    var requestedPlanKey by rememberSaveable { mutableStateOf(FloorPlanCatalog.defaultPlan.key.navigationKey) }
     var selectedRegionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val plan = activeFloorPlan(plans, requestedPlanKey, FloorPlanCatalog.defaultPlan.key)
+    LaunchedEffect(plan?.key, requestedPlanKey) {
+        val resolved = plan?.key?.navigationKey
+        if (resolved != null && resolved != requestedPlanKey) {
+            selectedRegionId = null
+            requestedPlanKey = resolved
+        }
+    }
+    val floors = remember(plans, plan?.key?.buildingKey) {
+        plans.map { it.key }.filter { it.buildingKey == plan?.key?.buildingKey }.sortedByDescending { it.floor }
+    }
     val heatmapState by heatmapViewModel.uiState.collectAsStateWithLifecycle()
     val regionsById = remember(plan) { plan?.regions.orEmpty().associateBy { it.id } }
     val mappings = heatmapState.directory.mappings
@@ -104,12 +126,19 @@ internal fun MainScreen(
         mappings.associateBy { it.regionId }
     }
     val selectedRegion = selectedRegionId?.let(regionsById::get)
-    val selectedAuditorium = selectedRegion?.let { it.toAuditoriumSelection(mappingsByRegion[it.id]) }
-    val auditoriumLabels = remember(regionsById, mappingsByRegion) {
-        mappingsByRegion.values.mapNotNull { mapping ->
-            regionsById[mapping.regionId]?.toAuditoriumSelection(mapping)?.label
-                ?.let { label -> mapping.auditoriumId to label }
-        }.toMap()
+    val resources = LocalResources.current
+    val buildingName = resources.getString(R.string.map_building_stromynka)
+    fun buildingLabel(key: FloorPlanKey): String =
+        if (key.buildingKey == FloorPlanCatalog.defaultPlan.key.buildingKey) buildingName else key.buildingKey
+    val locale = LocalConfiguration.current.locales[0]
+    val auditoriumLabels = remember(plans, mappingsByRegion, buildingName, locale) {
+        auditoriumLabels(plans, mappingsByRegion) { label, key ->
+            resources.getString(R.string.measurement_auditorium_location, label, buildingLabel(key), key.floor)
+        }
+    }
+    val selectedAuditorium = selectedRegion?.let {
+        val selection = it.toAuditoriumSelection(mappingsByRegion[it.id])
+        selection.copy(label = selection.auditoriumId?.let(auditoriumLabels::get) ?: selection.label)
     }
     val stateHolder = rememberSaveableStateHolder()
     val openMeasurements = { selectedTab = MainTab.MEASUREMENTS }
@@ -135,8 +164,17 @@ internal fun MainScreen(
                     HeatmapScreen(
                         modifier = screenModifier,
                         heatmapViewModel = heatmapViewModel,
+                        uiState = heatmapState,
                         plan = plan,
                         planLoading = planLoading,
+                        buildingLabel = plan?.key?.let(::buildingLabel),
+                        floors = floors,
+                        onFloorSelected = { key ->
+                            if (key != plan?.key) {
+                                selectedRegionId = null
+                                requestedPlanKey = key.navigationKey
+                            }
+                        },
                         selectedRegion = selectedRegion,
                         onRegionSelection = { selectedRegionId = it?.id },
                         onMeasureAuditorium = openMeasurements
@@ -176,28 +214,41 @@ private fun MainNavigation(selectedTab: MainTab, onTab: (MainTab) -> Unit) {
         unselectedIconColor = colors.onSurfaceVariant,
         unselectedTextColor = colors.onSurfaceVariant
     )
+    val enlargedText = LocalDensity.current.fontScale > 1.25f
+    val destinations = listOf(
+        Triple(MainTab.MAP, Icons.Default.Map, "Карта"),
+        Triple(MainTab.MEASUREMENTS, Icons.Default.Speed, "Измерения"),
+        Triple(MainTab.STATISTICS, Icons.Default.BarChart, stringResource(R.string.statistics_title))
+    )
     NavigationBar(containerColor = colors.surface) {
-        NavigationBarItem(
-            selected = selectedTab == MainTab.MAP,
-            onClick = { onTab(MainTab.MAP) },
-            icon = { Icon(Icons.Default.Map, contentDescription = null) },
-            label = { Text("Карта") },
-            colors = itemColors
-        )
-        NavigationBarItem(
-            selected = selectedTab == MainTab.MEASUREMENTS,
-            onClick = { onTab(MainTab.MEASUREMENTS) },
-            icon = { Icon(Icons.Default.Speed, contentDescription = null) },
-            label = { Text("Измерения") },
-            colors = itemColors
-        )
-        NavigationBarItem(
-            selected = selectedTab == MainTab.STATISTICS,
-            onClick = { onTab(MainTab.STATISTICS) },
-            icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
-            label = { Text(stringResource(R.string.statistics_title)) },
-            colors = itemColors
-        )
+        for ((tab, icon, label) in destinations) {
+            val item: @Composable (Modifier) -> Unit = { modifier ->
+                NavigationBarItem(
+                    modifier = modifier,
+                    selected = selectedTab == tab,
+                    onClick = { onTab(tab) },
+                    icon = { Icon(icon, contentDescription = null) },
+                    label = { MainNavigationLabel(label) },
+                    colors = itemColors
+                )
+            }
+            if (enlargedText) {
+                Box(Modifier.weight(if (tab == MainTab.MAP) 0.6f else 1.2f)) {
+                    item(Modifier.fillMaxWidth())
+                }
+            } else {
+                item(Modifier)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainNavigationLabel(label: String) {
+    if (LocalDensity.current.fontScale > 1.25f) {
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), maxLines = 2)
+    } else {
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

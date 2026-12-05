@@ -1,16 +1,23 @@
 package com.livesignalmap.mobile.ui.screens
 
+import android.Manifest
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -31,6 +38,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
@@ -46,6 +59,7 @@ import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.FloorCoordinates
 import com.livesignalmap.mobile.data.model.FloorPlan
+import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
@@ -65,9 +79,11 @@ import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
+import com.livesignalmap.mobile.ui.components.FloorPlanTransform
 import com.livesignalmap.mobile.ui.measurement.SpeedTestState
 import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -79,6 +95,14 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.time.Instant
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 import kotlin.math.min
 
 @RunWith(AndroidJUnit4::class)
@@ -148,10 +172,195 @@ class AuditoriumNavigationTest {
     fun unavailableFloorPlanKeepsOtherTabsAccessible() {
         setScreen(emptyList(), plan = null)
         compose.onNodeWithText("План этажа недоступен").assertIsDisplayed()
+        compose.onNodeWithTag("floor_switcher").assertDoesNotExist()
         compose.onNodeWithText("Измерения").performClick()
         compose.onNodeWithText("Измерение без аудитории").assertIsDisplayed()
         compose.onNodeWithText("Статистика").performClick()
         compose.onNodeWithTag("statistics_list").assertIsDisplayed()
+    }
+
+    @Test
+    fun multifloorShowsLayerDataAndPreservesHistoryWithoutNewHttpRequests() {
+        val requests = ConcurrentLinkedQueue<String>()
+        val plans = demoPlans()
+        setScreen(emptyList(), plans = { plans }, api = multifloorApi(requests), history = listOf(
+            sampleMeasurement().copy(id = "floor-1", auditoriumId = 11L),
+            sampleMeasurement().copy(id = "floor-3", auditoriumId = 33L),
+            sampleMeasurement().copy(id = "unknown", auditoriumId = 99L)
+        ))
+        waitForDirectory()
+        floor(1).assertIsSelected()
+        val ordered = (3 downTo 1).map { floor(it).fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(ordered.sorted(), ordered)
+        assertEquals(3, requests.size)
+
+        compose.onNodeWithText("Последние 30 дней").performClick()
+        compose.onNodeWithText("Последние 7 дней").performClick()
+        waitForRequests(requests, 5)
+        saveScreenshot("multifloor-light")
+        tapDemoRoom(plans[0])
+        compose.onNodeWithText("Оператор А").assertIsDisplayed()
+        compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
+        saveScreenshot("multifloor-selected-room")
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+
+        floor(3).performClick().assertIsSelected()
+        compose.onNodeWithText("Стромынка, 20 • 3 этаж").assertIsDisplayed()
+        compose.onNodeWithText("Помещение 201").assertDoesNotExist()
+        compose.onNodeWithText("Последние 7 дней").assertIsDisplayed()
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).assertIsSelected()
+        saveScreenshot("multifloor-selected-floor")
+        tapDemoRoom(plans[2])
+        compose.onNodeWithText("Оператор Б").assertIsDisplayed()
+        compose.onNodeWithText("Оператор А").assertDoesNotExist()
+        compose.onNodeWithText("Замеров: 9").assertIsDisplayed()
+
+        floor(2).performClick()
+        compose.onNodeWithText("На этом этаже недостаточно данных за выбранный период").assertIsDisplayed()
+        saveScreenshot("multifloor-empty-floor")
+        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText("Измерение без аудитории").assertIsDisplayed()
+        openHistory()
+        for (label in listOf("201 (Стромынка, 20 • 1 этаж)", "201 (Стромынка, 20 • 3 этаж)", "99")) {
+            val row = hasText("Аудитория: $label")
+            compose.onNodeWithTag("statistics_list").performScrollToNode(row)
+            compose.onNode(row).assertIsDisplayed()
+        }
+        compose.onNodeWithText("Карта").performClick()
+        floor(2).assertIsSelected()
+        assertEquals(5, requests.size)
+    }
+
+    @Test
+    fun multifloorRestoresEachCameraAndActivityStateAndFallsBackFromMissingFloor() {
+        val plans = demoPlans()
+        val available = mutableStateOf(plans)
+        setScreen(emptyList(), plans = { available.value }, api = multifloorApi(ConcurrentLinkedQueue()))
+        waitForDirectory()
+        val firstDefault = cameraImage()
+        zoomDemoMap()
+        val firstZoomed = cameraImage()
+        check(!firstDefault.sameAs(firstZoomed))
+        floor(3).performClick()
+        val thirdDefault = cameraImage()
+        zoomDemoMap()
+        val thirdZoomed = cameraImage()
+        check(!thirdDefault.sameAs(thirdZoomed))
+        floor(1).performClick()
+        check(firstZoomed.sameAs(cameraImage()))
+        floor(3).performClick()
+        check(thirdZoomed.sameAs(cameraImage()))
+
+        compose.activityRule.scenario.recreate()
+        compose.activityRule.scenario.onActivity { it.setContent(content = screenContent) }
+        floor(3).assertIsSelected()
+        check(thirdZoomed.sameAs(cameraImage()))
+        floor(1).performClick()
+        check(firstZoomed.sameAs(cameraImage()))
+        floor(3).performClick()
+        compose.runOnIdle { available.value = plans.take(2) }
+        floor(1).assertIsSelected()
+        floor(3).assertDoesNotExist()
+        check(firstZoomed.sameAs(cameraImage()))
+        listOf(firstDefault, firstZoomed, thirdDefault, thirdZoomed).forEach { it.recycle() }
+    }
+
+    @Test
+    fun multifloorKeepsTheAuditoriumOfAnActiveMeasurement() {
+        val result = CompletableDeferred<SpeedTestResult>()
+        val plans = demoPlans()
+        setScreen(emptyList(), plans = { plans }, api = multifloorApi(ConcurrentLinkedQueue()), measure = { result.await() })
+        waitForDirectory()
+        tapDemoRoom(plans[0])
+        compose.onNodeWithText("Перейти к измерению").performClick()
+        selectedRoom("201 (Стромынка, 20 • 1 этаж)")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val packageName = instrumentation.targetContext.packageName
+        instrumentation.uiAutomation.grantRuntimePermission(packageName, Manifest.permission.ACCESS_COARSE_LOCATION)
+        instrumentation.uiAutomation.grantRuntimePermission(packageName, Manifest.permission.ACCESS_FINE_LOCATION)
+        compose.onNodeWithText("Начать измерение").performClick()
+        compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
+        compose.onNodeWithText("Карта").performClick()
+        floor(3).performClick()
+        tapDemoRoom(plans[2])
+        compose.onNodeWithText("Перейти к измерению").performClick()
+        selectedRoom("201 (Стромынка, 20 • 3 этаж)")
+        compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
+        result.complete(SpeedTestResult(120.0, 40.0, null))
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Success }
+        val saved = runBlocking { database.measurementDao().observeAll().first().single() }
+        assertEquals(11L, saved.auditoriumId)
+    }
+
+    @Test
+    fun multifloorDarkAndCompactDesign() {
+        val plans = demoPlans()
+        setScreen(emptyList(), plans = { plans }, api = multifloorApi(ConcurrentLinkedQueue()), dark = true, compact = true)
+        waitForDirectory()
+        floor(3).performClick().assertIsSelected()
+        compose.onNodeWithText("Стромынка, 20 • 3 этаж").assertIsDisplayed()
+        val labelLayout = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Статистика").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(labelLayout)
+        }
+        val statisticsLabel = labelLayout.single()
+        saveScreenshot("multifloor-dark-compact")
+        val labelLength = statisticsLabel.layoutInput.text.length
+        val lastGlyph = statisticsLabel.getBoundingBox(labelLength - 1)
+        check(statisticsLabel.lineCount == 1 && !statisticsLabel.didOverflowHeight &&
+            statisticsLabel.getLineEnd(0, visibleEnd = true) == labelLength &&
+            lastGlyph.right <= statisticsLabel.size.width + 1f
+        ) {
+            "The statistics label must fit at 320 dp: ${statisticsLabel.size}, last glyph=$lastGlyph"
+        }
+        tapDemoRoom(plans[2])
+        compose.onNodeWithText("Помещение 201").assertIsDisplayed()
+        saveScreenshot("multifloor-dark-compact-room")
+        val beforePan = cameraImage()
+        compose.onNodeWithTag("floor_plan").performTouchInput {
+            swipe(Offset(width * 0.35f, height * 0.44f), Offset(width * 0.35f, height * 0.29f))
+        }
+        val afterPan = cameraImage()
+        check(!beforePan.sameAs(afterPan)) { "The map must move while the card stays open" }
+        beforePan.recycle()
+        afterPan.recycle()
+        for (text in listOf("Замеров: 9", "Оператор Б", "Замеров: 6", "Оператор В", "Замеров: 5")) {
+            compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
+        }
+        saveScreenshot("multifloor-dark-compact-scrolled")
+        floor(2).performClick().assertIsSelected()
+        compose.onNodeWithTag("auditorium_card").assertDoesNotExist()
+    }
+
+    @Test
+    fun multifloorDarkDesign() {
+        val plans = demoPlans()
+        setScreen(emptyList(), plans = { plans }, api = multifloorApi(ConcurrentLinkedQueue()), dark = true)
+        waitForDirectory()
+        floor(3).performClick()
+        tapDemoRoom(plans[2])
+        compose.onNodeWithText("Оператор Б").assertIsDisplayed()
+        saveScreenshot("multifloor-dark")
+    }
+
+    @Test
+    fun multifloorDistinguishesMissingBindingsFromNetworkFailureAndEmptyMeasurements() {
+        val plans = demoPlans()
+        setScreen(emptyList(), plans = { plans },
+            api = multifloorApi(ConcurrentLinkedQueue(), withoutSecondBinding = true, failMobile = true))
+        compose.waitUntil(5_000) {
+            val state = heatmap.uiState.value
+            state.directory is AuditoriumDirectoryState.Loaded &&
+                state.wifi is HeatmapLayerState.Loaded && state.mobile is HeatmapLayerState.Failed
+        }
+        floor(2).performClick()
+        compose.onNodeWithText("Для этого этажа нет серверных привязок").assertIsDisplayed()
+        compose.onNodeWithText("На этом этаже недостаточно данных за выбранный период").assertDoesNotExist()
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        compose.onNodeWithText("Не удалось загрузить измерения").assertIsDisplayed()
+        floor(3).performClick()
+        compose.onNodeWithText("Для этого этажа нет серверных привязок").assertDoesNotExist()
+        compose.onNodeWithText("Не удалось загрузить измерения").assertIsDisplayed()
     }
 
     @Test
@@ -245,6 +454,7 @@ class AuditoriumNavigationTest {
             withAggregates = true
         )
         compose.onNodeWithText("Карта сети").assertIsDisplayed()
+        compose.onNodeWithTag("floor_switcher").assertDoesNotExist()
         compose.onNodeWithText("Последние 30 дней").performClick()
         compose.onNodeWithText("Последние 7 дней").performClick()
         compose.onNodeWithText("Последние 7 дней").assertIsDisplayed()
@@ -368,7 +578,8 @@ class AuditoriumNavigationTest {
         if (InstrumentationRegistry.getArguments().getString("captureDesign") != "true") return
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val node = if (name.startsWith("multifloor-dark-compact")) compose.onNodeWithTag("compact_viewport") else compose.onRoot()
+        val image = node.captureToImage().asAndroidBitmap()
         try {
             val output = File(instrumentation.targetContext.filesDir, "design-${name}.png")
             output.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -385,6 +596,8 @@ class AuditoriumNavigationTest {
         syncFailure = MeasurementSyncFailure.NETWORK_ERROR
     )
 
+    private lateinit var screenContent: @Composable () -> Unit
+
     private fun setScreen(
         mappings: List<AuditoriumMapRegionDto>,
         plan: FloorPlan? = testPlan(),
@@ -394,14 +607,16 @@ class AuditoriumNavigationTest {
         withAggregates: Boolean = false,
         onRetry: () -> Unit = {},
         measure: (suspend () -> SpeedTestResult)? = null,
-        systemLocale: Locale? = null
+        systemLocale: Locale? = null,
+        plans: () -> List<FloorPlan> = { listOfNotNull(plan) },
+        api: ApiService? = null
     ) {
         database = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext(),
             AppDatabase::class.java
         ).build()
         runBlocking { history.forEach { database.measurementDao().insert(it) } }
-        heatmap = HeatmapViewModel(HeatmapRepository(object : ApiService {
+        heatmap = HeatmapViewModel(HeatmapRepository(api ?: object : ApiService {
             override suspend fun getWifiHeatmap(from: String, to: String): List<WifiHeatmapDto> =
                 if (withAggregates) listOf(WifiHeatmapDto(3L, "128", "Стромынка", 66.625, 16.04, 16.125, 3)) else emptyList()
             override suspend fun getMobileHeatmap(from: String, to: String): List<MobileHeatmapDto> =
@@ -434,7 +649,7 @@ class AuditoriumNavigationTest {
                 else SystemBarStyle.light(transparent, transparent)
             compose.activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         }
-        compose.setContent {
+        screenContent = {
             LiveSignalMapTheme(darkTheme = dark) {
                 val density = LocalDensity.current
                 val configuration = android.content.res.Configuration(LocalConfiguration.current).apply {
@@ -444,15 +659,117 @@ class AuditoriumNavigationTest {
                     LocalDensity provides Density(density.density, if (compact) 1.6f else 1f),
                     LocalConfiguration provides configuration
                 ) {
-                    Box(if (compact) Modifier.width(320.dp) else Modifier) {
+                    Box(if (compact) Modifier.width(320.dp).testTag("compact_viewport") else Modifier) {
                         MainScreen(
-                            plan, heatmap, measurement,
+                            plans(), heatmap, measurement,
                             NetworkState(1, NetworkTransport.WIFI, true, true, false)
                         )
                     }
                 }
             }
         }
+        compose.setContent(screenContent)
+    }
+
+    private fun demoPlans(): List<FloorPlan> =
+        listOf(Size(960f, 600f), Size(640f, 900f), Size(1080f, 560f)).mapIndexed { i, size ->
+            val floor = i + 1
+            fun room(id: String, number: String?, x: Float, y: Float, w: Float, h: Float): FloorRegion {
+                val left = x * size.width
+                val top = y * size.height
+                val right = (x + w) * size.width
+                val bottom = (y + h) * size.height
+                return FloorRegion(
+                    "str20-f$floor-$id", number,
+                    listOf(Offset(left, top), Offset(right, top), Offset(right, bottom), Offset(left, bottom)),
+                    Offset((left + right) / 2, (top + bottom) / 2),
+                    if (number == null) "corridor" else "room", true
+                )
+            }
+            val regions = buildList {
+                add(room("main", "201", 0.30f, 0.19f, 0.19f, 0.23f))
+                add(room("corridor", null, 0.10f, 0.42f, 0.80f, 0.15f))
+                for (j in 0..3) {
+                    val x = 0.10f + j * 0.20f
+                    if (j != 1) add(room("north-$j", (210 + j).toString(), x, 0.19f, 0.19f, 0.23f))
+                    if (floor != 2 || j < 3) add(room("south-$j", (220 + j).toString(), x, 0.57f, 0.19f, 0.24f))
+                }
+            }
+            FloorPlan(FloorPlanKey("str20", floor), FloorCoordinates(size.width, size.height, "px", "top-left"),
+                Rect(0f, 0f, size.width, size.height), regions)
+        }
+
+    private fun multifloorApi(
+        requests: ConcurrentLinkedQueue<String>,
+        withoutSecondBinding: Boolean = false,
+        failMobile: Boolean = false
+    ): ApiService {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            requests.add(path)
+            val failed = failMobile && path == "/api/heatmap/mobile"
+            val roomIds = if (withoutSecondBinding) listOf(1, 3) else listOf(1, 2, 3)
+            val payload = when (path) {
+                "/api/auditoriums/map-regions" -> roomIds.joinToString(",", "[", "]") { floor ->
+                    val id = floor * 11
+                    """{"auditoriumId":$id,"roomCode":"F$floor-201","regionId":"str20-f$floor-main"}"""
+                }
+                "/api/heatmap/wifi" -> listOf(demoReading(11, 64, 7), demoReading(33, 180, 9)).joinToString(",", "[", "]")
+                "/api/heatmap/mobile" ->
+                    listOf(demoReading(11, 38, 4, "Оператор А"), demoReading(33, 107, 6, "Оператор Б"),
+                        demoReading(33, 54, 5, "Оператор В")).joinToString(",", "[", "]")
+                else -> error("Unexpected API request $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (failed) 503 else 200).message(if (failed) "Unavailable" else "OK")
+                .body(payload.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        return Retrofit.Builder().baseUrl("https://multifloor-tests.invalid/").client(client)
+            .addConverterFactory(GsonConverterFactory.create()).build().create(ApiService::class.java)
+    }
+
+    private fun demoReading(id: Int, speed: Int, count: Int, operator: String? = null): String {
+        val operatorField = if (operator == null) "" else ",\"operator\":\"$operator\""
+        return """{"auditoriumId":$id,"auditoriumName":"201","building":"Стромынка, 20",
+            "avgDownloadSpeed":$speed,"avgUploadSpeed":32,"avgPing":17,"measurementCount":$count$operatorField}"""
+    }
+
+    private fun floor(number: Int) = compose.onNodeWithContentDescription("$number этаж")
+
+    private fun waitForDirectory() {
+        compose.waitUntil(5_000) {
+            val state = heatmap.uiState.value
+            state.directory is AuditoriumDirectoryState.Loaded &&
+                state.wifi is HeatmapLayerState.Loaded && state.mobile is HeatmapLayerState.Loaded
+        }
+    }
+
+    private fun waitForRequests(requests: ConcurrentLinkedQueue<String>, count: Int) {
+        compose.waitUntil(5_000) { requests.size >= count }
+        waitForDirectory()
+    }
+
+    private fun tapDemoRoom(plan: FloorPlan) {
+        compose.onNodeWithTag("floor_plan").performTouchInput {
+            val transform = requireNotNull(FloorPlanTransform.fit(
+                plan.displayBounds, Size(width.toFloat(), height.toFloat()), 24.dp.toPx()
+            ))
+            click(transform.toScreen(plan.regions.first().labelPosition, 1f, Offset.Zero))
+        }
+    }
+
+    private fun zoomDemoMap() {
+        compose.onNodeWithTag("floor_plan").performTouchInput {
+            pinch(center - Offset(width * 0.12f, 0f), center - Offset(width * 0.32f, 0f),
+                center + Offset(width * 0.12f, 0f), center + Offset(width * 0.32f, 0f))
+        }
+    }
+
+    private fun cameraImage(): Bitmap {
+        val image = compose.onNodeWithTag("floor_plan").captureToImage().asAndroidBitmap()
+        return Bitmap.createBitmap(image, image.width / 4, image.height / 3, image.width / 2, image.height / 3)
+            .also { image.recycle() }
     }
 
     private fun testPlan(): FloorPlan {

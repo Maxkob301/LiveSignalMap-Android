@@ -6,7 +6,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -16,17 +21,24 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.model.FloorPlan
+import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
@@ -47,24 +59,30 @@ import java.util.Locale
 internal fun HeatmapScreen(
     modifier: Modifier = Modifier,
     heatmapViewModel: HeatmapViewModel,
+    uiState: HeatmapUiState,
     plan: FloorPlan?,
     planLoading: Boolean,
+    buildingLabel: String?,
+    floors: List<FloorPlanKey>,
+    onFloorSelected: (FloorPlanKey) -> Unit,
     selectedRegion: FloorRegion?,
     onRegionSelection: (FloorRegion?) -> Unit,
     onMeasureAuditorium: () -> Unit
 ) {
-    val uiState by heatmapViewModel.uiState.collectAsStateWithLifecycle()
     var selectedNetworkMode by rememberSaveable { mutableStateOf(NetworkMode.WIFI) }
-    var displayedRegionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val cameras = rememberSaveableStateHolder()
+    var dismissedRegion by remember(plan?.key) { mutableStateOf<FloorRegion?>(null) }
 
+    val floorState = remember(uiState, plan) { uiState.forPlan(plan) }
     val selectedRegionId = selectedRegion?.id
-    val regions = plan?.regions.orEmpty()
-    val mapRegions = uiState.directory.mappings
-    val wifiData = uiState.wifi.data.orEmpty()
-    val mobileData = uiState.mobile.data.orEmpty()
-    val activeLayer = if (selectedNetworkMode == NetworkMode.WIFI) uiState.wifi else uiState.mobile
-    val displayedRegion = remember(displayedRegionId, regions) {
-        regions.firstOrNull { it.id == displayedRegionId }
+    val mapRegions = floorState.directory.mappings
+    val wifiData = floorState.wifi.data.orEmpty()
+    val mobileData = floorState.mobile.data.orEmpty()
+    val activeLayer = if (selectedNetworkMode == NetworkMode.WIFI) floorState.wifi else floorState.mobile
+    val displayedRegion = selectedRegion ?: dismissedRegion
+    val changeSelection: (FloorRegion?) -> Unit = {
+        dismissedRegion = if (it == null) selectedRegion else null
+        onRegionSelection(it)
     }
     val regionColors = remember(wifiData, mobileData, mapRegions, selectedNetworkMode) {
         when (selectedNetworkMode) {
@@ -88,7 +106,9 @@ internal fun HeatmapScreen(
     ) {
         ScreenHeading(
             title = stringResource(R.string.map_heading),
-            subtitle = stringResource(R.string.map_building_floor),
+            subtitle = if (plan != null && buildingLabel != null) {
+                stringResource(R.string.map_building_floor, buildingLabel, plan.key.floor)
+            } else null,
             modifier = Modifier.padding(top = SignalSpacing.Large)
         )
         NetworkModeSelector(
@@ -104,8 +124,18 @@ internal fun HeatmapScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val panelHeight = maxHeight * 0.72f
+                val showSwitcher = floors.size > 1
                 val noticeHeight = maxHeight * 0.45f
+                val selectorHeight = minOf(
+                    SignalSpacing.TouchTarget * floors.size + SignalSpacing.Small,
+                    noticeHeight
+                )
+                val compact = maxWidth < 320.dp || LocalDensity.current.fontScale > 1.25f
+                val panelLimit = maxHeight * if (compact) 0.42f else 0.72f
+                val panelHeight = if (showSwitcher) {
+                    minOf(panelLimit, maxHeight - selectorHeight - SignalSpacing.Small * 2 - SignalSpacing.Tiny)
+                        .coerceAtLeast(0.dp)
+                } else panelLimit
                 if (plan == null) {
                     Box(Modifier.fillMaxSize().padding(SignalSpacing.Medium), contentAlignment = Alignment.Center) {
                         if (planLoading) {
@@ -116,44 +146,108 @@ internal fun HeatmapScreen(
                     }
                     return@BoxWithConstraints
                 }
-                InteractiveFloorPlan(
-                    plan = plan,
-                    modifier = Modifier.fillMaxSize().testTag("floor_plan"),
-                    selectedRegionId = selectedRegionId,
-                    regionColors = regionColors,
-                    onRegionSelected = { region ->
-                        onRegionSelection(region)
-                        if (region != null) displayedRegionId = region.id
-                    }
-                )
-
-                Column(
-                    Modifier.fillMaxWidth().padding(SignalSpacing.Small)
-                        .heightIn(max = noticeHeight).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
-                ) {
-                    uiState.directory.noticeFor(selectedRegionId)?.let {
-                        AuditoriumDirectoryMessage(it, heatmapViewModel::loadAuditoriumDirectory)
-                    }
-                    HeatmapStatusPanel(activeLayer, heatmapViewModel::loadHeatmap)
+                var cardHeight by remember(plan.key) { mutableIntStateOf(0) }
+                cameras.SaveableStateProvider(plan.key.navigationKey) {
+                    InteractiveFloorPlan(
+                        plan = plan,
+                        modifier = Modifier.fillMaxSize().testTag("floor_plan"),
+                        selectedRegionId = selectedRegionId,
+                        bottomOcclusionPx = if (selectedRegion != null) cardHeight else 0,
+                        regionColors = regionColors,
+                        onRegionSelected = changeSelection
+                    )
                 }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = selectedRegion != null,
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                    enter = slideInVertically { it } + fadeIn(),
-                    exit = slideOutVertically { it } + fadeOut()
+                Row(
+                    Modifier.fillMaxWidth().padding(SignalSpacing.Small),
+                    horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
                 ) {
-                    displayedRegion?.let { region ->
-                        AuditoriumInfoPanel(
-                            region = region,
-                            wifiData = selectedWifiData,
-                            mobileData = selectedMobileData,
-                            wifiState = uiState.wifi,
-                            mobileState = uiState.mobile,
-                            onClose = { onRegionSelection(null) },
-                            onMeasure = onMeasureAuditorium.takeIf { selectedRegionId == region.id },
-                            modifier = Modifier.padding(SignalSpacing.Small).heightIn(max = panelHeight)
+                    Column(
+                        Modifier.weight(1f).heightIn(max = noticeHeight).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
+                    ) {
+                        val notice = floorState.directory.noticeFor(selectedRegionId)
+                        if (notice != null) {
+                            AuditoriumDirectoryMessage(notice, heatmapViewModel::loadAuditoriumDirectory)
+                        } else if (floorState.directory is AuditoriumDirectoryState.Loaded && mapRegions.isEmpty()) {
+                            SignalNotice(stringResource(R.string.map_floor_no_bindings))
+                        }
+                        HeatmapStatusPanel(activeLayer, showEmpty = mapRegions.isNotEmpty(), onRetry = heatmapViewModel::loadHeatmap)
+                    }
+                    if (showSwitcher) {
+                        FloorSwitcher(floors, plan.key, onFloorSelected, Modifier.heightIn(max = selectorHeight))
+                    }
+                }
+
+                key(plan.key) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = selectedRegion != null,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .onSizeChanged { cardHeight = it.height },
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut()
+                    ) {
+                        displayedRegion?.let { region ->
+                            AuditoriumInfoPanel(
+                                region = region,
+                                hasBinding = displayedAuditoriumId != null,
+                                wifiData = selectedWifiData,
+                                mobileData = selectedMobileData,
+                                wifiState = floorState.wifi,
+                                mobileState = floorState.mobile,
+                                onClose = { changeSelection(null) },
+                                onMeasure = onMeasureAuditorium.takeIf { selectedRegionId == region.id },
+                                modifier = Modifier.padding(SignalSpacing.Small).heightIn(max = panelHeight)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloorSwitcher(
+    floors: List<FloorPlanKey>,
+    active: FloorPlanKey,
+    onSelect: (FloorPlanKey) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.testTag("floor_switcher"),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = SignalSpacing.Tiny
+    ) {
+        LazyColumn(
+            modifier = Modifier.selectableGroup(),
+            state = rememberLazyListState(floors.indexOf(active).coerceAtLeast(0)),
+            contentPadding = PaddingValues(SignalSpacing.Tiny),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            items(floors, key = { it.navigationKey }) { floor ->
+                val selected = floor == active
+                val description = stringResource(R.string.map_floor_accessibility, floor.floor)
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                    contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+                ) {
+                    Box(
+                        Modifier.sizeIn(minWidth = SignalSpacing.TouchTarget, minHeight = SignalSpacing.TouchTarget)
+                            .clip(MaterialTheme.shapes.small)
+                            .selectable(selected, role = Role.RadioButton, onClick = { if (!selected) onSelect(floor) })
+                            .semantics { contentDescription = description }
+                            .padding(horizontal = SignalSpacing.Tiny),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            stringResource(R.string.map_floor_number, floor.floor),
+                            modifier = Modifier.clearAndSetSemantics {},
+                            style = MaterialTheme.typography.titleSmall
                         )
                     }
                 }
@@ -180,6 +274,7 @@ private fun HeatmapFilters(
 @Composable
 private fun AuditoriumInfoPanel(
     region: FloorRegion,
+    hasBinding: Boolean,
     wifiData: WifiHeatmapDto?,
     mobileData: List<MobileHeatmapDto>,
     wifiState: HeatmapLayerState<WifiHeatmapDto>,
@@ -196,7 +291,8 @@ private fun AuditoriumInfoPanel(
         shadowElevation = SignalSpacing.Tiny
     ) {
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).padding(SignalSpacing.Medium),
+            modifier = Modifier.testTag("auditorium_card")
+                .verticalScroll(rememberScrollState()).padding(SignalSpacing.Medium),
             verticalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -215,6 +311,7 @@ private fun AuditoriumInfoPanel(
                     Text(stringResource(R.string.measurement_open_for_auditorium))
                 }
             }
+            if (!hasBinding) return@Column
             HorizontalDivider()
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val wifi: @Composable (Modifier) -> Unit = { columnModifier ->
@@ -319,7 +416,7 @@ private fun NoMapMeasurements(state: HeatmapLayerState<*>) {
 }
 
 @Composable
-private fun HeatmapStatusPanel(state: HeatmapLayerState<*>, onRetry: () -> Unit) {
+private fun HeatmapStatusPanel(state: HeatmapLayerState<*>, showEmpty: Boolean, onRetry: () -> Unit) {
     when (state) {
         is HeatmapLayerState.Loading -> {
             val label = if (state.data == null) R.string.map_loading else R.string.map_updating
@@ -333,6 +430,6 @@ private fun HeatmapStatusPanel(state: HeatmapLayerState<*>, onRetry: () -> Unit)
                 actionLabel = stringResource(R.string.auditorium_directory_retry),
                 onAction = onRetry
             )
-        is HeatmapLayerState.Loaded -> if (state.data.isEmpty()) SignalNotice(stringResource(R.string.map_empty_period))
+        is HeatmapLayerState.Loaded -> if (showEmpty && state.data.isEmpty()) SignalNotice(stringResource(R.string.map_empty_period))
     }
 }

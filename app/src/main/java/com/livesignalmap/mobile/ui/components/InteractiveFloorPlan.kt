@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -20,8 +21,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorRegion
 import androidx.compose.ui.graphics.nativeCanvas
@@ -46,6 +49,7 @@ internal fun InteractiveFloorPlan(
     plan: FloorPlan,
     modifier: Modifier = Modifier,
     selectedRegionId: String? = null,
+    bottomOcclusionPx: Int = 0,
     regionColors: Map<String, Color> = emptyMap(),
     onRegionSelected: (FloorRegion?) -> Unit = {}
 ) = key(plan.key.buildingKey, plan.key.floor) {
@@ -63,7 +67,14 @@ internal fun InteractiveFloorPlan(
     }
     val density = LocalDensity.current
     val paddingPx = with(density) { 24.dp.toPx() }
-
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(selectedRegionId, bottomOcclusionPx, viewportSize, paddingPx) {
+        if (bottomOcclusionPx == 0) return@LaunchedEffect
+        val point = regions.firstOrNull { it.id == selectedRegionId }?.labelPosition ?: return@LaunchedEffect
+        val viewport = Size(viewportSize.width.toFloat(), viewportSize.height.toFloat())
+        val transform = FloorPlanTransform.fit(bounds, viewport, paddingPx) ?: return@LaunchedEffect
+        pan = transform.revealAboveCard(point, zoom, pan, bottomOcclusionPx.toFloat(), paddingPx)
+    }
 
     val colors = MaterialTheme.colorScheme
     val labelPaint = remember(colors.onSurface) {
@@ -80,13 +91,14 @@ internal fun InteractiveFloorPlan(
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(plan.key, bounds, paddingPx) {
+            .onSizeChanged { viewportSize = it }
+            .pointerInput(plan.key, bounds, paddingPx, bottomOcclusionPx) {
                 detectTransformGestures { centroid, panChange, zoomChange, _ ->
                     val viewport = Size(size.width.toFloat(), size.height.toFloat())
                     val transform = FloorPlanTransform.fit(bounds, viewport, paddingPx)
                     val newZoom = (zoom * zoomChange).coerceIn(1f, 8f)
                     if (transform != null) {
-                        pan = transform.panAfterGesture(centroid, panChange, pan, zoom, newZoom)
+                        pan = transform.panAfterGesture(centroid, panChange, pan, zoom, newZoom, bottomOcclusionPx.toFloat())
                     }
                     zoom = newZoom
                 }

@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livesignalmap.mobile.R
+import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
@@ -43,10 +44,11 @@ import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 import java.util.Locale
 
 @Composable
-fun HeatmapScreen(
+internal fun HeatmapScreen(
     modifier: Modifier = Modifier,
     heatmapViewModel: HeatmapViewModel,
-    regions: List<FloorRegion>,
+    plan: FloorPlan?,
+    planLoading: Boolean,
     selectedRegion: FloorRegion?,
     onRegionSelection: (FloorRegion?) -> Unit,
     onMeasureAuditorium: () -> Unit
@@ -56,6 +58,7 @@ fun HeatmapScreen(
     var displayedRegionId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val selectedRegionId = selectedRegion?.id
+    val regions = plan?.regions.orEmpty()
     val mapRegions = uiState.directory.mappings
     val wifiData = uiState.wifi.data.orEmpty()
     val mobileData = uiState.mobile.data.orEmpty()
@@ -103,8 +106,18 @@ fun HeatmapScreen(
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val panelHeight = maxHeight * 0.72f
                 val noticeHeight = maxHeight * 0.45f
+                if (plan == null) {
+                    Box(Modifier.fillMaxSize().padding(SignalSpacing.Medium), contentAlignment = Alignment.Center) {
+                        if (planLoading) {
+                            SignalLoading(stringResource(R.string.map_loading))
+                        } else {
+                            SignalNotice(stringResource(R.string.map_plan_unavailable), isError = true)
+                        }
+                    }
+                    return@BoxWithConstraints
+                }
                 InteractiveFloorPlan(
-                    regions = regions,
+                    plan = plan,
                     modifier = Modifier.fillMaxSize().testTag("floor_plan"),
                     selectedRegionId = selectedRegionId,
                     regionColors = regionColors,

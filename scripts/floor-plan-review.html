@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LiveSignalMap — проверка плана</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #10151c; color: #e8edf5; font: 15px system-ui, sans-serif; }
+    header, aside { padding: 16px; }
+    header { border-bottom: 1px solid #344051; }
+    h1 { font-size: 19px; margin: 0 0 12px; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 75vh; }
+    .map { position: relative; background: #070b10; min-height: 55vh; }
+    svg { position: absolute; width: 100%; height: 100%; touch-action: none; }
+    polygon { fill: #20394b; stroke: #5c9fcb; stroke-width: 1.5; vector-effect: non-scaling-stroke; cursor: pointer; }
+    polygon.verified { fill: #245b45; }
+    polygon:hover { fill: #316383; }
+    polygon.active { fill: #1577a8; stroke: white; stroke-width: 2.5; }
+    text { fill: #e8edf5; font-size: 12px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+    aside { border-left: 1px solid #344051; }
+    label { display: block; margin-top: 12px; }
+    input, select, button { margin: 4px 0; padding: 6px; font: inherit; }
+    aside input, aside select { width: 100%; }
+    .controls { position: absolute; top: 8px; left: 8px; }
+    #status { margin-left: 8px; }
+    @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Проверка плана LiveSignalMap</h1>
+  <label for="source">Черновик или проверенный JSON v2</label>
+  <input id="source" type="file" accept=".json">
+  <button id="export" disabled>Скачать план</button>
+  <button id="bindings" disabled>Скачать привязки TSV</button>
+  <label for="previous">Ранее сохранённые привязки TSV</label>
+  <input id="previous" type="file" accept=".tsv" disabled>
+  <span id="status" role="status"></span>
+</header>
+<main>
+  <div class="map">
+    <svg id="map" aria-label="План этажа">
+      <g id="regions"></g>
+      <g id="labels"></g>
+    </svg>
+    <div class="controls">
+      <button id="fit" disabled>Вписать</button>
+    </div>
+  </div>
+  <aside>
+    <p>Выберите полигон или его ID. Колесо меняет масштаб, перетаскивание фона или Shift с перетаскиванием перемещает план.</p>
+    <form id="review">
+      <fieldset id="fields" disabled>
+        <legend>Проверка помещения</legend>
+        <label for="picker">Идентификатор региона</label>
+        <select id="picker"></select>
+        <label for="number">Номер или название</label>
+        <input id="number">
+        <label for="kind">Назначение</label>
+        <select id="kind">
+          <option value="room">Аудитория</option>
+          <option value="corridor">Коридор</option>
+          <option value="service">Служебное помещение</option>
+          <option value="unknown">Не определено</option>
+        </select>
+        <label><input id="verified" type="checkbox" style="width:auto"> Сведения подтверждены</label>
+        <label for="room-code">Подтверждённый roomCode</label>
+        <input id="room-code" maxlength="100">
+        <button>Применить к региону</button>
+      </fieldset>
+    </form>
+  </aside>
+</main>
+<script>
+  // The original floor-1 editor supplied the SVG layers, ID picker and camera interaction.
+  const field = id => document.getElementById(id);
+  const svg = field("map");
+  const codePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+  const jsonStringsAndNumbers = /"(?:\\[\s\S]|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  let plan;
+  let originalNumbers;
+  let selected;
+  let viewBox;
+  let drag;
+  const codes = new Map();
+
+  function addSvg(parent, tag, attributes) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    parent.append(element);
+    return element;
+  }
+
+  function render() {
+    const regions = field("regions");
+    const labels = field("labels");
+    regions.replaceChildren();
+    labels.replaceChildren();
+    for (const region of plan.rooms) {
+      const polygon = addSvg(regions, "polygon", {
+        points: region.polygon.map(point => point.join(",")).join(" "),
+        class: [region.verified ? "verified" : "", selected === region ? "active" : ""].join(" ")
+      });
+      polygon.addEventListener("click", event => { if (!event.shiftKey) choose(region); });
+      addSvg(labels, "text", { x: region.labelPosition[0], y: region.labelPosition[1] })
+        .textContent = region.number ? region.number + " · " + region.id : region.id;
+    }
+    const verifiedCount = plan.rooms.filter(region => region.verified).length;
+    field("status").textContent = "Подтверждено " + verifiedCount + " из " + plan.rooms.length;
+  }
+
+  function choose(region) {
+    selected = region;
+    field("picker").value = region.id;
+    field("number").value = region.number ?? "";
+    field("kind").value = region.type;
+    field("verified").checked = region.verified;
+    field("room-code").value = codes.get(region.id) ?? "";
+    render();
+  }
+
+  function setViewBox() {
+    svg.setAttribute("viewBox", viewBox.join(" "));
+  }
+
+  function fit() {
+    viewBox = [0, 0, plan.coordinateSystem.width, plan.coordinateSystem.height];
+    setViewBox();
+  }
+
+  function point(event) {
+    return new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  }
+
+  svg.addEventListener("wheel", event => {
+    if (!plan) return;
+    event.preventDefault();
+    const anchor = point(event);
+    const factor = event.deltaY < 0 ? 1 / 1.15 : 1.15;
+    viewBox = [
+      anchor.x + (viewBox[0] - anchor.x) * factor,
+      anchor.y + (viewBox[1] - anchor.y) * factor,
+      viewBox[2] * factor, viewBox[3] * factor
+    ];
+    setViewBox();
+  }, { passive: false });
+
+  svg.addEventListener("pointerdown", event => {
+    if (!plan || event.button !== 0 || (event.target.closest("polygon") && !event.shiftKey)) return;
+    drag = point(event);
+    svg.setPointerCapture(event.pointerId);
+  });
+  svg.addEventListener("pointermove", event => {
+    if (!drag) return;
+    const position = point(event);
+    viewBox[0] += drag.x - position.x;
+    viewBox[1] += drag.y - position.y;
+    setViewBox();
+  });
+  svg.addEventListener("lostpointercapture", () => { drag = undefined; });
+
+  field("source").addEventListener("change", async event => {
+    try {
+      const file = event.target.files[0];
+      if (!file) return;
+      const source = await file.text();
+      const candidate = JSON.parse(source);
+      const coordinates = candidate.coordinateSystem;
+      const pointPair = pair => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite);
+      if (candidate.schemaVersion !== 2 || typeof candidate.buildingKey !== "string" ||
+          !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(candidate.buildingKey) ||
+          !Number.isInteger(candidate.floor) || !coordinates ||
+          ![coordinates.width, coordinates.height].every(value => Number.isFinite(value) && value > 0) ||
+          !Array.isArray(candidate.rooms) || candidate.rooms.length === 0 ||
+          candidate.rooms.some(region => !region || typeof region.id !== "string" ||
+            !Array.isArray(region.polygon) || !region.polygon.every(pointPair) || !pointPair(region.labelPosition)) ||
+          new Set(candidate.rooms.map(region => region.id)).size !== candidate.rooms.length) {
+        throw new Error("Нужен черновик v2 с уникальными ID и готовыми координатами.");
+      }
+      // The preview uses Number, but exporting those values would lose digits.
+      // Keep the original numeric lexemes in a parallel tree, leaving strings intact.
+      originalNumbers = JSON.parse(source.replace(jsonStringsAndNumbers,
+        token => token.startsWith('"') ? token : JSON.stringify(token)));
+      plan = candidate;
+      codes.clear();
+      const picker = field("picker");
+      picker.replaceChildren(...plan.rooms.map(region => new Option(region.id, region.id)));
+      for (const id of ["fields", "fit", "export", "bindings", "previous"]) field(id).disabled = false;
+      fit();
+      choose(plan.rooms[0]);
+    } catch (error) {
+      field("status").textContent = error.message;
+    } finally {
+      event.target.value = "";
+    }
+  });
+
+  field("picker").addEventListener("change", event => {
+    choose(plan.rooms.find(region => region.id === event.target.value));
+  });
+  field("fit").addEventListener("click", fit);
+
+  field("review").addEventListener("submit", event => {
+    event.preventDefault();
+    const type = field("kind").value;
+    const number = field("number").value.trim();
+    const verified = field("verified").checked;
+    const code = field("room-code").value.trim();
+    if ((type === "unknown" && (number || verified)) ||
+        (code && (type !== "room" || !verified || !codePattern.test(code)))) {
+      field("status").textContent = "Для неизвестного региона очистите номер и отметку. Код допустим только у подтверждённой аудитории.";
+      return;
+    }
+    Object.assign(selected, { type, number: number || null, verified });
+    if (code) codes.set(selected.id, code);
+    else codes.delete(selected.id);
+    render();
+  });
+
+  field("previous").addEventListener("change", async event => {
+    try {
+      const file = event.target.files[0];
+      if (!file) return;
+      const [header, ...lines] = (await file.text()).trimEnd().split(/\r?\n/);
+      if (header !== "regionId\troomCode") throw new Error("Ожидается заголовок regionId и roomCode.");
+      const restored = new Map();
+      for (const line of lines) {
+        const [id, code, extra] = line.split("\t");
+        const region = plan.rooms.find(candidate => candidate.id === id);
+        if (extra !== undefined || !region?.verified || region.type !== "room" ||
+            !code || !codePattern.test(code) || restored.has(id)) throw new Error("Некорректная привязка: " + id);
+        restored.set(id, code);
+      }
+      codes.clear();
+      for (const [id, code] of restored) codes.set(id, code);
+      choose(selected);
+    } catch (error) {
+      field("status").textContent = error.message;
+    } finally {
+      event.target.value = "";
+    }
+  });
+
+  function download(name, body, type) {
+    const url = URL.createObjectURL(new Blob([body], { type }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function basename() {
+    return "floor_" + plan.buildingKey + "_" + plan.floor;
+  }
+
+  function serializePlan(value, source, indent = "") {
+    if (typeof value === "number") return source;
+    if (value === null || typeof value !== "object") return JSON.stringify(value);
+    const array = Array.isArray(value);
+    const [open, close] = array ? ["[", "]"] : ["{", "}"];
+    const childIndent = indent + "  ";
+    const items = Object.keys(value).map(key => {
+      const child = serializePlan(value[key], source?.[key], childIndent);
+      return childIndent + (array ? child : JSON.stringify(key) + ": " + child);
+    });
+    return items.length === 0 ? open + close : open + "\n" + items.join(",\n") + "\n" + indent + close;
+  }
+
+  field("export").addEventListener("click", () => {
+    download(basename() + ".json", serializePlan(plan, originalNumbers) + "\n", "application/json");
+  });
+  field("bindings").addEventListener("click", () => {
+    const rows = plan.rooms.filter(region => codes.has(region.id)).map(region => region.id + "\t" + codes.get(region.id));
+    download(basename() + "_bindings.tsv", ["regionId\troomCode", ...rows, ""].join("\n"), "text/tab-separated-values");
+  });
+</script>
+</body>
+</html>

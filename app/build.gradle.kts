@@ -54,6 +54,8 @@ android {
 
     testOptions {
         unitTests.all {
+            it.inputs.dir(layout.projectDirectory.dir("src/main/assets"))
+                .withPathSensitivity(PathSensitivity.RELATIVE)
             it.testLogging {
                 events(
                     "passed",

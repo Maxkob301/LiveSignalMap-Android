@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -14,15 +15,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.livesignalmap.mobile.data.FloorMapLoader
-import kotlin.math.min
+import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorRegion
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -42,32 +42,16 @@ private val OffsetSaver = listSaver<Offset, Float>(
     }
 )
 @Composable
-fun InteractiveFloorPlan(
-    regions: List<FloorRegion>,
+internal fun InteractiveFloorPlan(
+    plan: FloorPlan,
     modifier: Modifier = Modifier,
     selectedRegionId: String? = null,
     regionColors: Map<String, Color> = emptyMap(),
     onRegionSelected: (FloorRegion?) -> Unit = {}
-) {
+) = key(plan.key.buildingKey, plan.key.floor) {
     val currentOnRegionSelected by rememberUpdatedState(onRegionSelected)
-    val points = remember(regions) {
-        regions.flatMap { it.polygon }
-    }
-
-    val bounds = remember(points) {
-        if (points.isEmpty()) {
-            null
-        } else {
-            floatArrayOf(
-                points.minOf { it.x },
-                points.minOf { it.y },
-                points.maxOf { it.x },
-                points.maxOf { it.y }
-            )
-        }
-    }
-
-
+    val bounds = plan.displayBounds
+    val regions = plan.regions
     var zoom by rememberSaveable {
         mutableFloatStateOf(1f)
     }
@@ -81,44 +65,6 @@ fun InteractiveFloorPlan(
     val paddingPx = with(density) { 24.dp.toPx() }
 
 
-    fun constrainPan(
-        proposedPan: Offset,
-        currentZoom: Float,
-        canvasWidth: Float,
-        canvasHeight: Float,
-        baseMapWidth: Float,
-        baseMapHeight: Float
-    ): Offset {
-
-        fun constrainAxis(
-            proposed: Float,
-            canvasSize: Float,
-            mapSize: Float
-        ): Float {
-            val scaledMapSize = mapSize * currentZoom
-
-            if (scaledMapSize <= canvasSize) {
-                return 0f
-            }
-
-            val maxPan = (scaledMapSize - canvasSize) / 2f
-
-            return proposed.coerceIn(-maxPan, maxPan)
-        }
-
-        return Offset(
-            x = constrainAxis(
-                proposedPan.x,
-                canvasWidth,
-                baseMapWidth
-            ),
-            y = constrainAxis(
-                proposedPan.y,
-                canvasHeight,
-                baseMapHeight
-            )
-        )
-    }
     val colors = MaterialTheme.colorScheme
     val labelPaint = remember(colors.onSurface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -134,162 +80,35 @@ fun InteractiveFloorPlan(
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(bounds) {
+            .pointerInput(plan.key, bounds, paddingPx) {
                 detectTransformGestures { centroid, panChange, zoomChange, _ ->
-
-                    val oldZoom = zoom
-                    val newZoom = (oldZoom * zoomChange)
-                        .coerceIn(1f, 8f)
-
-                    val zoomRatio = newZoom / oldZoom
-
-                    val canvasCenter = Offset(
-                        x = size.width / 2f,
-                        y = size.height / 2f
-                    )
-
-                    val newPan = Offset(
-                        x = centroid.x - canvasCenter.x -
-                                (centroid.x - canvasCenter.x - pan.x) * zoomRatio +
-                                panChange.x,
-
-                        y = centroid.y - canvasCenter.y -
-                                (centroid.y - canvasCenter.y - pan.y) * zoomRatio +
-                                panChange.y
-                    )
-
-
-                    val mapBounds = bounds
-
-                    if (mapBounds != null) {
-                        val mapWidth = mapBounds[2] - mapBounds[0]
-                        val mapHeight = mapBounds[3] - mapBounds[1]
-
-                        val availableWidth = size.width - paddingPx * 2f
-                        val availableHeight = size.height - paddingPx * 2f
-
-                        if (mapWidth > 0f &&
-                            mapHeight > 0f &&
-                            availableWidth > 0f &&
-                            availableHeight > 0f
-                        ) {
-                            val baseScale = min(
-                                availableWidth / mapWidth,
-                                availableHeight / mapHeight
-                            )
-
-                            pan = constrainPan(
-                                proposedPan = newPan,
-                                currentZoom = newZoom,
-                                canvasWidth = size.width.toFloat(),
-                                canvasHeight = size.height.toFloat(),
-                                baseMapWidth = mapWidth * baseScale,
-                                baseMapHeight = mapHeight * baseScale
-                            )
-                        }
+                    val viewport = Size(size.width.toFloat(), size.height.toFloat())
+                    val transform = FloorPlanTransform.fit(bounds, viewport, paddingPx)
+                    val newZoom = (zoom * zoomChange).coerceIn(1f, 8f)
+                    if (transform != null) {
+                        pan = transform.panAfterGesture(centroid, panChange, pan, zoom, newZoom)
                     }
-
                     zoom = newZoom
-
                 }
             }
-
-            .pointerInput(regions, bounds, zoom, pan) {
+            .pointerInput(plan, paddingPx) {
                 detectTapGestures { tapPosition ->
-                    val mapBounds = bounds ?: return@detectTapGestures
-
-                    val minX = mapBounds[0]
-                    val minY = mapBounds[1]
-                    val mapWidth = mapBounds[2] - minX
-                    val mapHeight = mapBounds[3] - minY
-
-                    val padding = 24.dp.toPx()
-                    val availableWidth = size.width - padding * 2f
-                    val availableHeight = size.height - padding * 2f
-
-                    if (mapWidth <= 0f || mapHeight <= 0f ||
-                        availableWidth <= 0f || availableHeight <= 0f
-                    ) {
-                        return@detectTapGestures
-                    }
-
-                    val baseScale = min(
-                        availableWidth / mapWidth,
-                        availableHeight / mapHeight
-                    )
-
-                    val centerX = (size.width - mapWidth * baseScale) / 2f
-                    val centerY = (size.height - mapHeight * baseScale) / 2f
-                    val mapPoint = Offset(
-                        x = (
-                                (tapPosition.x - size.width / 2f - pan.x) / zoom +
-                                        size.width / 2f - centerX
-                                ) / baseScale + minX,
-
-                        y = (
-                                (tapPosition.y - size.height / 2f - pan.y) / zoom +
-                                        size.height / 2f - centerY
-                                ) / baseScale + minY
-                    )
-
-                    val selectedRegion = regions.lastOrNull { region ->
-                        isPointInsidePolygon(mapPoint, region.polygon)
-                    }
-
-                    currentOnRegionSelected(selectedRegion)
+                    val viewport = Size(size.width.toFloat(), size.height.toFloat())
+                    val transform = FloorPlanTransform.fit(bounds, viewport, paddingPx) ?: return@detectTapGestures
+                    currentOnRegionSelected(transform.hitTest(plan, tapPosition, zoom, pan))
                 }
             }
-
     ) {
-        val mapBounds = bounds ?: return@Canvas
-
-        val minX = mapBounds[0]
-        val minY = mapBounds[1]
-        val maxX = mapBounds[2]
-        val maxY = mapBounds[3]
-
-        val mapWidth = maxX - minX
-        val mapHeight = maxY - minY
-
-        if (mapWidth <= 0f || mapHeight <= 0f) return@Canvas
-
-        val padding = 24.dp.toPx()
-
-        val availableWidth = size.width - padding * 2
-        val availableHeight = size.height - padding * 2
-
-        if (availableWidth <= 0f || availableHeight <= 0f) return@Canvas
-
-        val baseScale = min(
-            availableWidth / mapWidth,
-            availableHeight / mapHeight
-        )
-
-        val centerX = (size.width - mapWidth * baseScale) / 2f
-        val centerY = (size.height - mapHeight * baseScale) / 2f
-
-        fun transform(point: Offset): Offset {
-            val initialX = (point.x - minX) * baseScale + centerX
-            val initialY = (point.y - minY) * baseScale + centerY
-
-            return Offset(
-                x = (initialX - size.width / 2f) * zoom +
-                        size.width / 2f + pan.x,
-
-                y = (initialY - size.height / 2f) * zoom +
-                        size.height / 2f + pan.y
-            )
-        }
-
+        val transform = FloorPlanTransform.fit(bounds, size, paddingPx) ?: return@Canvas
         regions.forEach { region ->
             if (region.polygon.size < 3) return@forEach
 
             val path = Path().apply {
-                val first = transform(region.polygon.first())
+                val first = transform.toScreen(region.polygon.first(), zoom, pan)
                 moveTo(first.x, first.y)
 
                 region.polygon.drop(1).forEach { point ->
-                    val transformed = transform(point)
+                    val transformed = transform.toScreen(point, zoom, pan)
                     lineTo(transformed.x, transformed.y)
                 }
 
@@ -331,13 +150,13 @@ fun InteractiveFloorPlan(
                 regions.forEach { region ->
                     val number = region.number ?: return@forEach
 
-                    val screenPosition = transform(region.labelPosition)
+                    val screenPosition = transform.toScreen(region.labelPosition, zoom, pan)
 
                     val minX = region.polygon.minOf { it.x }
                     val maxX = region.polygon.maxOf { it.x }
 
 
-                    val roomWidth = (maxX - minX) * baseScale * zoom
+                    val roomWidth = transform.horizontalLength(maxX - minX, zoom)
 
 
                     val availableWidth = roomWidth * 0.8f
@@ -370,33 +189,4 @@ fun InteractiveFloorPlan(
             }
         }
     }
-}
-
-private fun isPointInsidePolygon(
-    point: Offset,
-    polygon: List<Offset>
-): Boolean {
-    if (polygon.size < 3) return false
-
-    var inside = false
-    var previousIndex = polygon.lastIndex
-
-    for (index in polygon.indices) {
-        val current = polygon[index]
-        val previous = polygon[previousIndex]
-
-        val intersects =
-            (current.y > point.y) != (previous.y > point.y) &&
-                    point.x < (previous.x - current.x) *
-                    (point.y - current.y) /
-                    (previous.y - current.y) + current.x
-
-        if (intersects) {
-            inside = !inside
-        }
-
-        previousIndex = index
-    }
-
-    return inside
 }

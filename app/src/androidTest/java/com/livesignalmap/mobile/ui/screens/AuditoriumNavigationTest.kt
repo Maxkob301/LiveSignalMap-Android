@@ -39,9 +39,13 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.livesignalmap.mobile.data.FloorMapLoader
+import com.livesignalmap.mobile.data.FloorGeometry
+import com.livesignalmap.mobile.data.FloorPlanCatalog
 import com.livesignalmap.mobile.data.local.AppDatabase
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
+import com.livesignalmap.mobile.data.model.FloorCoordinates
+import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
@@ -141,6 +145,16 @@ class AuditoriumNavigationTest {
     }
 
     @Test
+    fun unavailableFloorPlanKeepsOtherTabsAccessible() {
+        setScreen(emptyList(), plan = null)
+        compose.onNodeWithText("План этажа недоступен").assertIsDisplayed()
+        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText("Измерение без аудитории").assertIsDisplayed()
+        compose.onNodeWithText("Статистика").performClick()
+        compose.onNodeWithTag("statistics_list").assertIsDisplayed()
+    }
+
+    @Test
     fun lightDesignShowsMapSelectionMeasurementAndHistory() {
         verifyDesign(dark = false)
     }
@@ -211,12 +225,16 @@ class AuditoriumNavigationTest {
     }
 
     private fun verifyDesign(dark: Boolean) {
-        val regions = FloorMapLoader.loadRegions(ApplicationProvider.getApplicationContext())
+        val plan = runBlocking {
+            FloorMapLoader.loadCatalog(ApplicationProvider.getApplicationContext())
+                .plans.getValue(FloorPlanCatalog.defaultPlan.key)
+        }
+        val regions = plan.regions
         val auditorium = regions.first { it.id == "room_013" }
         val variant = if (dark) "dark" else "light"
         setScreen(
             mappings = listOf(AuditoriumMapRegionDto(3L, "STR20-F1-128", auditorium.id)),
-            regions = regions,
+            plan = plan,
             history = listOf(
                 sampleMeasurement().copy(downloadSpeed = 126.48, uploadSpeed = 34.18, latencyMs = 19.5,
                     syncStatus = MeasurementSyncStatus.SYNCED, syncFailure = null),
@@ -260,6 +278,7 @@ class AuditoriumNavigationTest {
         val result = CompletableDeferred<SpeedTestResult>()
         setScreen(mappings = emptyList(), measure = { result.await() })
         compose.onNodeWithText("Статистика").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("История пока пуста").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("История пока пуста").assertIsDisplayed()
         saveScreenshot("statistics-empty")
         compose.onNodeWithText("Перейти к измерению").performClick()
@@ -368,7 +387,7 @@ class AuditoriumNavigationTest {
 
     private fun setScreen(
         mappings: List<AuditoriumMapRegionDto>,
-        regions: List<FloorRegion> = listOf(region("room-a", "185", 0f), region("room-b", "127", 50f)),
+        plan: FloorPlan? = testPlan(),
         history: List<MeasurementEntity> = emptyList(),
         dark: Boolean = false,
         compact: Boolean = false,
@@ -427,13 +446,20 @@ class AuditoriumNavigationTest {
                 ) {
                     Box(if (compact) Modifier.width(320.dp) else Modifier) {
                         MainScreen(
-                            regions, heatmap, measurement,
+                            plan, heatmap, measurement,
                             NetworkState(1, NetworkTransport.WIFI, true, true, false)
                         )
                     }
                 }
             }
         }
+    }
+
+    private fun testPlan(): FloorPlan {
+        val regions = listOf(region("room-a", "185", 0f), region("room-b", "127", 50f))
+        val bounds = FloorGeometry.bounds(regions)
+        return FloorPlan(FloorPlanCatalog.defaultPlan.key,
+            FloorCoordinates(bounds.width, bounds.height, "px", "top-left"), bounds, regions)
     }
 
     private fun region(id: String, number: String, x: Float) = FloorRegion(

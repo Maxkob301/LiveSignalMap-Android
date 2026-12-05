@@ -17,6 +17,7 @@
     <string name="map_ping">Задержка: %1$s</string>
     <string name="map_heading">Карта сети</string>
     <string name="map_building_floor">Стромынка, 20 • 1 этаж</string>
+    <string name="map_plan_unavailable">План этажа недоступен</string>
     <string name="map_room">Помещение %1$s</string>
     <string name="map_close_room">Закрыть</string>
     <string name="map_no_measurements">Нет измерений</string>

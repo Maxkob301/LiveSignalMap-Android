@@ -1,5 +1,6 @@
 package com.livesignalmap.mobile.ui.screens
 
+import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -31,7 +33,10 @@ import androidx.work.await
 import com.livesignalmap.mobile.LiveSignalMapApplication
 import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.FloorMapLoader
+import com.livesignalmap.mobile.data.FloorPlanCatalog
+import com.livesignalmap.mobile.data.FloorPlanLoadResult
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
+import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
@@ -50,7 +55,11 @@ fun MainScreen() {
 
     val application = LocalContext.current.applicationContext
             as LiveSignalMapApplication
-    val regions = remember(application) { FloorMapLoader.loadRegions(application) }
+    val floorCatalog by produceState<FloorPlanLoadResult?>(null, application) {
+        value = FloorMapLoader.loadCatalog(application).also { result ->
+            result.errors.forEach { Log.e("FloorMapLoader", it.toString()) }
+        }
+    }
 
     val measurementViewModel: MeasurementViewModel = viewModel(
         factory = MeasurementViewModel.factory(
@@ -69,20 +78,27 @@ fun MainScreen() {
     )
 
     val networkState by application.networkMonitor.networkState.collectAsStateWithLifecycle()
-    MainScreen(regions, heatmapViewModel, measurementViewModel, networkState)
+    MainScreen(
+        floorCatalog?.plans?.get(FloorPlanCatalog.defaultPlan.key),
+        heatmapViewModel,
+        measurementViewModel,
+        networkState,
+        planLoading = floorCatalog == null
+    )
 }
 
 @Composable
 internal fun MainScreen(
-    regions: List<FloorRegion>,
+    plan: FloorPlan?,
     heatmapViewModel: HeatmapViewModel,
     measurementViewModel: MeasurementViewModel,
-    networkState: NetworkState = NetworkState.UNKNOWN
+    networkState: NetworkState = NetworkState.UNKNOWN,
+    planLoading: Boolean = false
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.MAP) }
     var selectedRegionId by rememberSaveable { mutableStateOf<String?>(null) }
     val heatmapState by heatmapViewModel.uiState.collectAsStateWithLifecycle()
-    val regionsById = remember(regions) { regions.associateBy { it.id } }
+    val regionsById = remember(plan) { plan?.regions.orEmpty().associateBy { it.id } }
     val mappings = heatmapState.directory.mappings
     val mappingsByRegion = remember(mappings) {
         mappings.associateBy { it.regionId }
@@ -119,7 +135,8 @@ internal fun MainScreen(
                     HeatmapScreen(
                         modifier = screenModifier,
                         heatmapViewModel = heatmapViewModel,
-                        regions = regions,
+                        plan = plan,
+                        planLoading = planLoading,
                         selectedRegion = selectedRegion,
                         onRegionSelection = { selectedRegionId = it?.id },
                         onMeasureAuditorium = openMeasurements

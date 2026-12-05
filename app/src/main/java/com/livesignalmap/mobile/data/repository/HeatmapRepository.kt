@@ -6,20 +6,25 @@ import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.data.network.ApiService
 import com.livesignalmap.mobile.data.network.RetrofitClient
+import com.livesignalmap.mobile.domain.model.MeasurementInterval
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 class HeatmapRepository(private val api: ApiService = RetrofitClient.apiService) {
 
-    suspend fun getWifiHeatmap(): List<WifiHeatmapDto> {
+    suspend fun getWifiHeatmap(interval: MeasurementInterval): List<WifiHeatmapDto> {
         return api.getWifiHeatmap(
-            from = "2026-01-01T00:00:00",
-            to = "2026-12-31T23:59:59"
+            from = interval.from.toQueryTime(),
+            to = interval.to.toQueryTime()
         )
     }
 
-    suspend fun getMobileHeatmap(): List<MobileHeatmapDto> {
+    suspend fun getMobileHeatmap(interval: MeasurementInterval): List<MobileHeatmapDto> {
         return api.getMobileHeatmap(
-            from = "2026-01-01T00:00:00",
-            to = "2026-12-31T23:59:59"
+            from = interval.from.toQueryTime(),
+            to = interval.to.toQueryTime()
         )
     }
 
@@ -27,3 +32,7 @@ class HeatmapRepository(private val api: ApiService = RetrofitClient.apiService)
         return api.getAuditoriumMapRegions()
     }
 }
+
+// Контроллер принимает LocalDateTime и интерпретирует границы v2 как UTC.
+private fun Instant.toQueryTime(): String =
+    LocalDateTime.ofInstant(this, ZoneOffset.UTC).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)

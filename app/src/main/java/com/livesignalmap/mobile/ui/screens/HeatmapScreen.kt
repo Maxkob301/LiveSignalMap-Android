@@ -10,6 +10,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
@@ -19,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -27,6 +30,7 @@ import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
+import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import com.livesignalmap.mobile.ui.components.InteractiveFloorPlan
 import com.livesignalmap.mobile.ui.components.NetworkModeSelector
 import com.livesignalmap.mobile.ui.components.ScreenHeading
@@ -36,6 +40,7 @@ import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
 import com.livesignalmap.mobile.ui.model.NetworkMode
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
 import com.livesignalmap.mobile.ui.theme.LocalSignalColors
+import java.util.Locale
 
 @Composable
 fun HeatmapScreen(
@@ -52,23 +57,26 @@ fun HeatmapScreen(
 
     val selectedRegionId = selectedRegion?.id
     val mapRegions = uiState.directory.mappings
+    val wifiData = uiState.wifi.data.orEmpty()
+    val mobileData = uiState.mobile.data.orEmpty()
+    val activeLayer = if (selectedNetworkMode == NetworkMode.WIFI) uiState.wifi else uiState.mobile
     val displayedRegion = remember(displayedRegionId, regions) {
         regions.firstOrNull { it.id == displayedRegionId }
     }
-    val regionColors = remember(uiState.wifiData, uiState.mobileData, mapRegions, selectedNetworkMode) {
+    val regionColors = remember(wifiData, mobileData, mapRegions, selectedNetworkMode) {
         when (selectedNetworkMode) {
-            NetworkMode.WIFI -> HeatmapColorMapper.forWifi(uiState.wifiData, mapRegions)
-            NetworkMode.MOBILE -> HeatmapColorMapper.forMobile(uiState.mobileData, mapRegions)
+            NetworkMode.WIFI -> HeatmapColorMapper.forWifi(wifiData, mapRegions)
+            NetworkMode.MOBILE -> HeatmapColorMapper.forMobile(mobileData, mapRegions)
         }
     }
     val displayedAuditoriumId = remember(displayedRegion?.id, mapRegions) {
         mapRegions.firstOrNull { it.regionId == displayedRegion?.id }?.auditoriumId
     }
-    val selectedWifiData = remember(displayedAuditoriumId, uiState.wifiData) {
-        uiState.wifiData.firstOrNull { it.auditoriumId == displayedAuditoriumId }
+    val selectedWifiData = remember(displayedAuditoriumId, wifiData) {
+        wifiData.firstOrNull { it.auditoriumId == displayedAuditoriumId }
     }
-    val selectedMobileData = remember(displayedAuditoriumId, uiState.mobileData) {
-        uiState.mobileData.filter { it.auditoriumId == displayedAuditoriumId }
+    val selectedMobileData = remember(displayedAuditoriumId, mobileData) {
+        mobileData.filter { it.auditoriumId == displayedAuditoriumId }
     }
 
     Column(
@@ -84,6 +92,7 @@ fun HeatmapScreen(
             selectedMode = selectedNetworkMode,
             onModeSelected = { selectedNetworkMode = it }
         )
+        HeatmapFilters(uiState.period, uiState.isLoading, heatmapViewModel::selectPeriod, heatmapViewModel::loadHeatmap)
 
         Surface(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -113,7 +122,7 @@ fun HeatmapScreen(
                     uiState.directory.noticeFor(selectedRegionId)?.let {
                         AuditoriumDirectoryMessage(it, heatmapViewModel::loadAuditoriumDirectory)
                     }
-                    HeatmapStatusPanel(uiState.isLoading, uiState.error, heatmapViewModel::loadHeatmap)
+                    HeatmapStatusPanel(activeLayer, heatmapViewModel::loadHeatmap)
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
@@ -127,6 +136,8 @@ fun HeatmapScreen(
                             region = region,
                             wifiData = selectedWifiData,
                             mobileData = selectedMobileData,
+                            wifiState = uiState.wifi,
+                            mobileState = uiState.mobile,
                             onClose = { onRegionSelection(null) },
                             onMeasure = onMeasureAuditorium.takeIf { selectedRegionId == region.id },
                             modifier = Modifier.padding(SignalSpacing.Small).heightIn(max = panelHeight)
@@ -139,10 +150,51 @@ fun HeatmapScreen(
 }
 
 @Composable
+private fun HeatmapFilters(
+    period: MeasurementPeriod,
+    isLoading: Boolean,
+    onPeriod: (MeasurementPeriod) -> Unit,
+    onRefresh: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+        Box(Modifier.weight(1f)) {
+            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(period.label()), Modifier.weight(1f))
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                MeasurementPeriod.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(option.label())) },
+                        onClick = {
+                            expanded = false
+                            onPeriod(option)
+                        }
+                    )
+                }
+            }
+        }
+        OutlinedIconButton(onClick = onRefresh, enabled = !isLoading) {
+            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.map_refresh))
+        }
+    }
+}
+
+private fun MeasurementPeriod.label() = when (this) {
+    MeasurementPeriod.LAST_24_HOURS -> R.string.map_period_24_hours
+    MeasurementPeriod.LAST_7_DAYS -> R.string.map_period_7_days
+    MeasurementPeriod.LAST_30_DAYS -> R.string.map_period_30_days
+    MeasurementPeriod.ALL_TIME -> R.string.map_period_all_time
+}
+
+@Composable
 private fun AuditoriumInfoPanel(
     region: FloorRegion,
     wifiData: WifiHeatmapDto?,
     mobileData: List<MobileHeatmapDto>,
+    wifiState: HeatmapLayerState<WifiHeatmapDto>,
+    mobileState: HeatmapLayerState<MobileHeatmapDto>,
     onClose: () -> Unit,
     onMeasure: (() -> Unit)?,
     modifier: Modifier = Modifier
@@ -178,20 +230,21 @@ private fun AuditoriumInfoPanel(
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val wifi: @Composable (Modifier) -> Unit = { columnModifier ->
                     NetworkStats(Icons.Default.Wifi, stringResource(R.string.measurement_wifi), columnModifier) {
+                        CachedLayerNotice(wifiState)
                         if (wifiData != null && wifiData.measurementCount > 0) {
-                            MapMetrics(wifiData.avgDownloadSpeed, wifiData.avgUploadSpeed, wifiData.avgPing)
-                            Text("Замеров: ${wifiData.measurementCount}", style = MaterialTheme.typography.labelMedium)
+                            MapMetrics(wifiData.avgDownloadSpeed, wifiData.avgUploadSpeed, wifiData.avgPing, wifiData.measurementCount)
                         } else {
-                            NoMapMeasurements()
+                            NoMapMeasurements(wifiState)
                         }
                     }
                 }
                 val mobile: @Composable (Modifier) -> Unit = { columnModifier ->
                     NetworkStats(Icons.Default.SignalCellularAlt, stringResource(R.string.measurement_cellular), columnModifier) {
-                        if (mobileData.isEmpty()) NoMapMeasurements()
+                        CachedLayerNotice(mobileState)
+                        if (mobileData.isEmpty()) NoMapMeasurements(mobileState)
                         mobileData.forEach { measurement ->
                             Text(measurement.operator, style = MaterialTheme.typography.labelLarge)
-                            MapMetrics(measurement.avgDownloadSpeed, measurement.avgUploadSpeed, measurement.avgPing)
+                            MapMetrics(measurement.avgDownloadSpeed, measurement.avgUploadSpeed, measurement.avgPing, measurement.measurementCount)
                         }
                     }
                 }
@@ -233,35 +286,64 @@ private fun NetworkStats(
 }
 
 @Composable
-private fun MapMetrics(download: Double?, upload: Double?, ping: Double?) {
+private fun MapMetrics(download: Double?, upload: Double?, ping: Double?, count: Long) {
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
+    val noData = stringResource(R.string.measurement_no_data)
+    val downloadText = download?.let { stringResource(R.string.map_speed_value, formatMeasurementValue(it, locale)) }
+    val uploadText = upload?.let { stringResource(R.string.map_speed_value, formatMeasurementValue(it, locale)) }
     Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
-        Text("↓ ${download ?: "—"} Мбит/с", style = MaterialTheme.typography.bodyMedium)
-        Text("↑ ${upload ?: "—"} Мбит/с", style = MaterialTheme.typography.bodyMedium)
-        Text("Ping: ${ping ?: "—"} мс", style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.map_download, downloadText ?: noData), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.map_upload, uploadText ?: noData), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.map_ping, formatMeasurementLatency(ping, locale)), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.map_count, count), style = MaterialTheme.typography.labelMedium)
     }
 }
 
 @Composable
-private fun NoMapMeasurements() {
+private fun CachedLayerNotice(state: HeatmapLayerState<*>) {
+    if (state.data == null) return
+    val label = when (state) {
+        is HeatmapLayerState.Loading -> R.string.map_updating
+        is HeatmapLayerState.Failed -> R.string.map_update_failed
+        is HeatmapLayerState.Loaded -> return
+    }
     Text(
-        stringResource(R.string.map_no_measurements),
+        stringResource(label),
+        style = MaterialTheme.typography.bodySmall,
+        color = if (state is HeatmapLayerState.Failed) MaterialTheme.colorScheme.error
+            else LocalSignalColors.current.mutedOnTint
+    )
+}
+
+@Composable
+private fun NoMapMeasurements(state: HeatmapLayerState<*>) {
+    val message = if (state.data != null) R.string.map_no_measurements else when (state) {
+        is HeatmapLayerState.Loading -> R.string.map_loading
+        is HeatmapLayerState.Failed -> R.string.map_load_failed
+        is HeatmapLayerState.Loaded -> R.string.map_no_measurements
+    }
+    Text(
+        stringResource(message),
         style = MaterialTheme.typography.bodySmall,
         color = LocalSignalColors.current.mutedOnTint
     )
 }
 
 @Composable
-private fun HeatmapStatusPanel(isLoading: Boolean, error: String?, onRetry: () -> Unit) {
-    if (isLoading) {
-        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
-            SignalLoading("Загрузка измерений…", Modifier.padding(SignalSpacing.Medium))
+private fun HeatmapStatusPanel(state: HeatmapLayerState<*>, onRetry: () -> Unit) {
+    when (state) {
+        is HeatmapLayerState.Loading -> {
+            val label = if (state.data == null) R.string.map_loading else R.string.map_updating
+            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                SignalLoading(stringResource(label), Modifier.padding(SignalSpacing.Medium))
+            }
         }
-    } else if (error != null) {
-        SignalNotice(
-            "Не удалось загрузить измерения. Сервер недоступен. План этажа продолжает работать.",
-            isError = true,
-            actionLabel = stringResource(R.string.auditorium_directory_retry),
-            onAction = onRetry
-        )
+        is HeatmapLayerState.Failed -> SignalNotice(
+                stringResource(if (state.data == null) R.string.map_load_failed else R.string.map_update_failed),
+                isError = true,
+                actionLabel = stringResource(R.string.auditorium_directory_retry),
+                onAction = onRetry
+            )
+        is HeatmapLayerState.Loaded -> if (state.data.isEmpty()) SignalNotice(stringResource(R.string.map_empty_period))
     }
 }

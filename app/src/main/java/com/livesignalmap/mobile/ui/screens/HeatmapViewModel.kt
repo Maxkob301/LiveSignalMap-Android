@@ -1,68 +1,84 @@
-
 package com.livesignalmap.mobile.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.livesignalmap.mobile.data.model.MobileHeatmapDto
+import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
+import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
+import java.time.Clock
 
 class HeatmapViewModel(
-    private val repository: HeatmapRepository = HeatmapRepository()
+    private val repository: HeatmapRepository = HeatmapRepository(),
+    private val clock: Clock = Clock.systemUTC()
 ) : ViewModel() {
     private var loadJob: Job? = null
     private var directoryJob: Job? = null
-
-    private val _uiState = MutableStateFlow(
-        HeatmapUiState(isLoading = true)
-    )
+    private var generation = 0L
+    private val wifiCache = mutableMapOf<MeasurementPeriod, List<WifiHeatmapDto>>()
+    private val mobileCache = mutableMapOf<MeasurementPeriod, List<MobileHeatmapDto>>()
+    private val _uiState = MutableStateFlow(HeatmapUiState())
 
     val uiState: StateFlow<HeatmapUiState> = _uiState.asStateFlow()
 
     init {
+        loadAuditoriumDirectory()
         loadHeatmap()
     }
 
     fun loadHeatmap() {
-        loadAuditoriumDirectory()
         if (loadJob?.isCompleted == false) return
+        requestPeriod(_uiState.value.period)
+    }
+
+    fun selectPeriod(period: MeasurementPeriod) {
+        if (period != _uiState.value.period) requestPeriod(period)
+    }
+
+    private fun requestPeriod(period: MeasurementPeriod) {
+        val request = ++generation
+        loadJob?.cancel()
+        val interval = period.endingAt(clock.instant())
+        val previousWifi = wifiCache[period]
+        val previousMobile = mobileCache[period]
+        _uiState.update {
+            it.copy(period = period, wifi = HeatmapLayerState.Loading(previousWifi),
+                mobile = HeatmapLayerState.Loading(previousMobile))
+        }
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
-
-            supervisorScope {
-                val wifiDeferred = async {
-                    try {
-                        repository.getWifiHeatmap()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        emptyList()
-                    }
+            launch {
+                val result = fetch(previousWifi) { repository.getWifiHeatmap(interval) }
+                if (generation == request) {
+                    if (result is HeatmapLayerState.Loaded) wifiCache[period] = result.data
+                    _uiState.update { it.copy(wifi = result) }
                 }
-
-                val mobileDeferred = async {
-                    try {
-                        repository.getMobileHeatmap()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        emptyList()
-                    }
+            }
+            launch {
+                val result = fetch(previousMobile) { repository.getMobileHeatmap(interval) }
+                if (generation == request) {
+                    if (result is HeatmapLayerState.Loaded) mobileCache[period] = result.data
+                    _uiState.update { it.copy(mobile = result) }
                 }
-
-                val wifi = wifiDeferred.await()
-                val mobile = mobileDeferred.await()
-
-                _uiState.update { it.copy(isLoading = false, wifiData = wifi, mobileData = mobile) }
             }
         }
+    }
+
+    private suspend fun <T> fetch(
+        previous: List<T>?,
+        load: suspend () -> List<T>
+    ): HeatmapLayerState<T> = try {
+        HeatmapLayerState.Loaded(load())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        HeatmapLayerState.Failed(previous)
     }
 
     fun loadAuditoriumDirectory() {

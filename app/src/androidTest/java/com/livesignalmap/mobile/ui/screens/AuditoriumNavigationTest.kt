@@ -9,15 +9,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
@@ -214,10 +220,15 @@ class AuditoriumNavigationTest {
             withAggregates = true
         )
         compose.onNodeWithText("Карта сети").assertIsDisplayed()
+        compose.onNodeWithText("Последние 30 дней").performClick()
+        compose.onNodeWithText("Последние 7 дней").performClick()
+        compose.onNodeWithText("Последние 7 дней").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Обновить тепловую карту").performClick()
         saveScreenshot("overview-$variant")
         selectMappedRoom(regions, auditorium)
         compose.onNodeWithText("Помещение 128").assertIsDisplayed()
-        compose.onNodeWithText("Замеров: 3").assertIsDisplayed()
+        compose.onAllNodesWithText("Замеров: 3").assertCountEquals(2)
+        compose.onNodeWithText("Задержка: Нет данных").assertIsDisplayed()
         val mobileSelector = compose.onNode(hasText("Мобильная сеть") and hasClickAction())
         mobileSelector.performClick().assertIsSelected()
         saveScreenshot("map-$variant")
@@ -249,7 +260,7 @@ class AuditoriumNavigationTest {
         if (InstrumentationRegistry.getArguments().getString("captureDesign") != "true") return
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
         try {
             val output = File(instrumentation.targetContext.filesDir, "design-${name}.png")
             output.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }

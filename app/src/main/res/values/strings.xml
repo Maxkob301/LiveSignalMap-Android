@@ -1,4 +1,19 @@
 <resources>
+    <string name="map_period_24_hours">Последние 24 часа</string>
+    <string name="map_period_7_days">Последние 7 дней</string>
+    <string name="map_period_30_days">Последние 30 дней</string>
+    <string name="map_period_all_time">Всё время</string>
+    <string name="map_refresh">Обновить тепловую карту</string>
+    <string name="map_loading">Загрузка измерений…</string>
+    <string name="map_updating">Обновление измерений…</string>
+    <string name="map_load_failed">Не удалось загрузить измерения</string>
+    <string name="map_update_failed">Не удалось обновить измерения. Показаны последние загруженные данные.</string>
+    <string name="map_empty_period">За выбранный период измерений нет</string>
+    <string name="map_count">Замеров: %1$d</string>
+    <string name="map_download">↓ %1$s</string>
+    <string name="map_upload">↑ %1$s</string>
+    <string name="map_speed_value">%1$s Мбит/с</string>
+    <string name="map_ping">Задержка: %1$s</string>
     <string name="map_heading">Карта сети</string>
     <string name="map_building_floor">Стромынка, 20 • 1 этаж</string>
     <string name="map_room">Помещение %1$s</string>

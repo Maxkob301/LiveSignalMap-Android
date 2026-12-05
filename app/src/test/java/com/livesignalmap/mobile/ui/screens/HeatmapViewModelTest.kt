@@ -6,10 +6,13 @@ import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.data.network.ApiService
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
+import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
@@ -22,6 +25,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HeatmapViewModelTest {
@@ -29,6 +35,109 @@ class HeatmapViewModelTest {
         AuditoriumMapRegionDto(42L, "STR20-F1-185", "room_001"),
         AuditoriumMapRegionDto(77L, "STR20-F1-127", "room_010")
     )
+    private val now = Instant.parse("2027-01-03T08:15:12.123Z")
+    private val wifi = WifiHeatmapDto(42, "185", "STR20", 92.1234, 17.1245, null, 3)
+    private val mobile = MobileHeatmapDto(42, "185", "STR20", "Operator", 45.1234, 12.1245, null, 3)
+
+    @Test
+    fun usesTheSameUtcBoundsForBothLayersAndEachPeriod() = runTest {
+        val api = TestApi()
+        withViewModel(api) { model ->
+            runCurrent()
+            val bounds = listOf(
+                MeasurementPeriod.LAST_30_DAYS to "2026-12-04T08:15:12.123",
+                MeasurementPeriod.LAST_24_HOURS to "2027-01-02T08:15:12.123",
+                MeasurementPeriod.LAST_7_DAYS to "2026-12-27T08:15:12.123",
+                MeasurementPeriod.ALL_TIME to "0001-01-01T00:00:00"
+            )
+            for ((period, from) in bounds) {
+                model.selectPeriod(period)
+                runCurrent()
+                assertEquals(period, model.uiState.value.period)
+                assertEquals(from to "2027-01-03T08:15:12.123", api.wifiQueries.last())
+                assertEquals(api.wifiQueries.last(), api.mobileQueries.last())
+            }
+            assertEquals(4, api.wifiQueries.size)
+            assertEquals(4, api.mobileQueries.size)
+            assertEquals(1, api.directoryCalls)
+        }
+    }
+
+    @Test
+    fun publishesEachLayerSeparatelyAndDistinguishesErrorsFromEmptySuccess() = runTest {
+        val blocked = CompletableDeferred<List<MobileHeatmapDto>>()
+        val api = TestApi().apply {
+            loadWifi = { throw IOException() }
+            loadMobile = { blocked.await() }
+        }
+        withViewModel(api) { model ->
+            runCurrent()
+            assertEquals(HeatmapLayerState.Failed<WifiHeatmapDto>(), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Loading<MobileHeatmapDto>(), model.uiState.value.mobile)
+            blocked.complete(emptyList())
+            runCurrent()
+            assertEquals(HeatmapLayerState.Loaded(emptyList<MobileHeatmapDto>()), model.uiState.value.mobile)
+            api.loadWifi = { listOf(wifi) }
+            api.loadMobile = { throw IOException() }
+            model.loadHeatmap()
+            runCurrent()
+            assertEquals(HeatmapLayerState.Loaded(listOf(wifi)), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Failed(emptyList<MobileHeatmapDto>()), model.uiState.value.mobile)
+        }
+    }
+
+    @Test
+    fun keepsOnlyCurrentPeriodCacheAndCoalescesRefreshUntilFinished() = runTest {
+        val api = TestApi().apply {
+            loadWifi = { listOf(wifi) }
+            loadMobile = { listOf(mobile) }
+        }
+        withViewModel(api) { model ->
+            runCurrent()
+            val refresh = CompletableDeferred<List<WifiHeatmapDto>>()
+            api.loadWifi = { refresh.await() }
+            api.loadMobile = { throw IOException() }
+            model.loadHeatmap()
+            repeat(3) { model.loadHeatmap() }
+            runCurrent()
+            assertEquals(2, api.wifiQueries.size)
+            assertEquals(HeatmapLayerState.Loading(listOf(wifi)), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Failed(listOf(mobile)), model.uiState.value.mobile)
+            refresh.completeExceptionally(IOException())
+            runCurrent()
+            assertEquals(HeatmapLayerState.Failed(listOf(wifi)), model.uiState.value.wifi)
+            model.selectPeriod(MeasurementPeriod.LAST_7_DAYS)
+            assertNull(model.uiState.value.wifi.data)
+            assertNull(model.uiState.value.mobile.data)
+            runCurrent()
+            assertEquals(HeatmapLayerState.Failed<WifiHeatmapDto>(), model.uiState.value.wifi)
+            model.selectPeriod(MeasurementPeriod.LAST_30_DAYS)
+            assertEquals(listOf(wifi), model.uiState.value.wifi.data)
+            api.loadWifi = { emptyList() }
+            runCurrent()
+            assertEquals(HeatmapLayerState.Loaded(emptyList<WifiHeatmapDto>()), model.uiState.value.wifi)
+        }
+    }
+
+    @Test
+    fun lateResponseFromCancelledPeriodCannotOverwriteNewPeriod() = runTest {
+        val old = CompletableDeferred<List<WifiHeatmapDto>>()
+        val api = TestApi().apply { loadWifi = { withContext(NonCancellable) { old.await() } } }
+        withViewModel(api) { model ->
+            try {
+                runCurrent()
+                api.loadWifi = { listOf(wifi) }
+                model.selectPeriod(MeasurementPeriod.ALL_TIME)
+                runCurrent()
+                old.complete(emptyList())
+                runCurrent()
+                assertEquals(MeasurementPeriod.ALL_TIME, model.uiState.value.period)
+                assertEquals(HeatmapLayerState.Loaded(listOf(wifi)), model.uiState.value.wifi)
+            } finally {
+                old.complete(emptyList())
+            }
+        }
+    }
 
     @Test
     fun publishesAuditoriumMappingsWhileBothHeatmapsAreStillLoading() = runTest {
@@ -164,7 +273,7 @@ class HeatmapViewModelTest {
         test: suspend TestScope.(HeatmapViewModel) -> Unit
     ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val viewModel = HeatmapViewModel(HeatmapRepository(api))
+        val viewModel = HeatmapViewModel(HeatmapRepository(api), Clock.fixed(now, ZoneOffset.ofHours(9)))
         try {
             test(viewModel)
         } finally {
@@ -174,18 +283,24 @@ class HeatmapViewModelTest {
     }
 
     private class TestApi(private val waitForStatistics: suspend () -> Unit = {}) : ApiService {
+        val wifiQueries = mutableListOf<Pair<String, String>>()
+        val mobileQueries = mutableListOf<Pair<String, String>>()
+        var loadWifi: suspend () -> List<WifiHeatmapDto> = { emptyList() }
+        var loadMobile: suspend () -> List<MobileHeatmapDto> = { emptyList() }
         var loadRegions: suspend () -> List<AuditoriumMapRegionDto> = { emptyList() }
         var directoryCalls = 0
             private set
 
         override suspend fun getWifiHeatmap(from: String, to: String): List<WifiHeatmapDto> {
+            wifiQueries += from to to
             waitForStatistics()
-            return emptyList()
+            return loadWifi()
         }
 
         override suspend fun getMobileHeatmap(from: String, to: String): List<MobileHeatmapDto> {
+            mobileQueries += from to to
             waitForStatistics()
-            return emptyList()
+            return loadMobile()
         }
 
         override suspend fun getAuditoriumMapRegions(): List<AuditoriumMapRegionDto> {

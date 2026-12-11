@@ -52,6 +52,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.livesignalmap.mobile.data.FloorMapLoader
+import com.livesignalmap.mobile.BuildConfig
 import com.livesignalmap.mobile.data.FloorGeometry
 import com.livesignalmap.mobile.data.FloorPlanCatalog
 import com.livesignalmap.mobile.data.local.AppDatabase
@@ -64,14 +65,18 @@ import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.data.network.ApiService
+import com.livesignalmap.mobile.data.network.MeasurementApi
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
+import com.livesignalmap.mobile.data.sync.MeasurementSender
+import com.livesignalmap.mobile.data.sync.MeasurementSynchronizer
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.domain.model.NetworkTransport
 import com.livesignalmap.mobile.domain.model.CampusLocationStatus
 import com.livesignalmap.mobile.domain.model.CampusLocationCheck
 import com.livesignalmap.mobile.domain.model.LiveSignalMeasurementResult
 import com.livesignalmap.mobile.domain.model.MeasurementMetadata
+import com.livesignalmap.mobile.domain.model.MeasurementMappingStatus
 import com.livesignalmap.mobile.domain.model.MeasurementSyncFailure
 import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import com.livesignalmap.mobile.domain.model.SpeedTestResult
@@ -80,6 +85,7 @@ import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.components.FloorPlanTransform
+import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
 import com.livesignalmap.mobile.ui.measurement.SpeedTestState
 import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,6 +97,7 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 import java.io.File
 import java.time.Instant
@@ -341,6 +348,116 @@ class AuditoriumNavigationTest {
         tapDemoRoom(plans[2])
         compose.onNodeWithText("Оператор Б").assertIsDisplayed()
         saveScreenshot("multifloor-dark")
+    }
+
+    @Test
+    fun confirmedCatalogAndLocalBackendInLightTheme() = verifyConfirmedCatalog(dark = false)
+
+    @Test
+    fun confirmedCatalogAndLocalBackendInDarkTheme() = verifyConfirmedCatalog(dark = true)
+
+    private fun verifyConfirmedCatalog(dark: Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val baseUrl = BuildConfig.LIVE_SIGNAL_MAP_BASE_URL
+        assumeTrue(
+            InstrumentationRegistry.getArguments().getString("confirmedFloorBackend") == "true" &&
+                BuildConfig.APPLICATION_ID.endsWith(".e2e") && baseUrl == "http://10.0.2.2:58081/"
+        )
+        val requests = ConcurrentLinkedQueue<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.add(chain.request().url.encodedPath)
+            chain.proceed(chain.request())
+        }.build()
+        val retrofit = Retrofit.Builder().baseUrl(baseUrl).client(client)
+            .addConverterFactory(GsonConverterFactory.create()).build()
+        val api = retrofit.create(ApiService::class.java)
+        val plans = runBlocking {
+            val catalog = FloorMapLoader.loadCatalog(instrumentation.targetContext)
+            check(catalog.errors.isEmpty())
+            catalog.plans.values.toList()
+        }
+        val second = plans.single { it.key.floor == 2 }
+        val third = plans.single { it.key.floor == 3 }
+        val segments = second.regions.filter { it.number == "№6" }
+        assertEquals(3, segments.size)
+        val bindings = runBlocking { api.getAuditoriumMapRegions() }
+        val segmentBindings = bindings.filter { binding -> segments.any { it.id == binding.regionId } }
+        assertEquals(3, segmentBindings.size)
+        val auditoriumId = segmentBindings.map { it.auditoriumId }.distinct().single()
+        val result = CompletableDeferred<SpeedTestResult>()
+        setScreen(emptyList(), plans = { plans }, api = api, dark = dark, measure = { result.await() },
+            measurementTransport = NetworkTransport.CELLULAR,
+            history = listOf(sampleMeasurement().copy(id = "confirmed-history", auditoriumId = auditoriumId)))
+        waitForDirectory()
+        val state = heatmap.uiState.value
+        val wifi = HeatmapColorMapper.forWifi((state.wifi as HeatmapLayerState.Loaded).data, segmentBindings)
+        val mobile = HeatmapColorMapper.forMobile((state.mobile as HeatmapLayerState.Loaded).data, segmentBindings)
+        for (colors in listOf(wifi, mobile)) {
+            assertEquals(segments.map { it.id }.toSet(), colors.keys)
+            assertEquals(1, colors.values.distinct().size)
+        }
+        val theme = if (dark) "dark" else "light"
+        val initialRequests = requests.toList()
+        for (number in 1..4) {
+            floor(number).performClick().assertIsSelected()
+            compose.onNodeWithText("Стромынка, 20 • $number этаж").assertIsDisplayed()
+            saveScreenshot("confirmed-$theme-floor-$number")
+        }
+        floor(3).performClick()
+        tapRoom(third, third.regions.single { it.id == "str20-f3-2rq" })
+        compose.onNodeWithText("Помещение без номера").assertIsDisplayed()
+        saveScreenshot("confirmed-$theme-unnamed")
+        floor(2).performClick()
+        for (region in segments.take(2)) {
+            tapRoom(second, region)
+            compose.onNodeWithText("Помещение №6").assertIsDisplayed()
+            compose.onAllNodesWithText("Замеров: 3").assertCountEquals(2)
+            compose.onNodeWithContentDescription("Закрыть").performClick()
+            compose.onNodeWithTag("floor_plan").performTouchInput {
+                swipe(center, center + Offset(0f, height * 0.18f))
+            }
+        }
+        tapRoom(second, segments.first())
+        saveScreenshot("confirmed-$theme-wifi")
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        compose.onNodeWithText("Synthetic").performScrollTo().assertIsDisplayed()
+        saveScreenshot("confirmed-$theme-mobile")
+        compose.onNodeWithText("Перейти к измерению").performClick()
+        selectedRoom("№6 (Стромынка, 20 • 2 этаж)")
+        instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName,
+            Manifest.permission.ACCESS_COARSE_LOCATION)
+        instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName,
+            Manifest.permission.ACCESS_FINE_LOCATION)
+        compose.onNodeWithText("Начать измерение").performClick()
+        compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
+        compose.onNodeWithText("Карта").performClick()
+        floor(4).performClick()
+        result.complete(SpeedTestResult(120.0, 40.0, null))
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Success }
+        val saved = runBlocking { database.measurementDao().observeAll().first().single { it.id != "confirmed-history" } }
+        assertEquals(auditoriumId, saved.auditoriumId)
+        openHistory()
+        val historyRow = hasText("Аудитория: №6 (Стромынка, 20 • 2 этаж)")
+        compose.onNodeWithTag("statistics_list").performScrollToNode(historyRow)
+        compose.onAllNodesWithText("Аудитория: №6 (Стромынка, 20 • 2 этаж)").fetchSemanticsNodes()
+            .also { check(it.isNotEmpty()) }
+        compose.onNodeWithText("Карта").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.activityRule.scenario.onActivity { it.setContent(content = screenContent) }
+        floor(4).assertIsSelected()
+        assertEquals(initialRequests, requests.toList())
+
+        runBlocking {
+            val synchronizer = MeasurementSynchronizer(database.measurementSyncDao(),
+                MeasurementSender(retrofit.create(MeasurementApi::class.java)))
+            synchronizer.drain()
+            val sent = database.measurementDao().observeAll().first().single { it.id == saved.id }
+            assertEquals(MeasurementSyncStatus.SYNCED, sent.syncStatus)
+            assertEquals(MeasurementMappingStatus.MAPPED, sent.serverMappingStatus)
+            assertEquals(auditoriumId, sent.auditoriumId)
+            android.util.Log.i("ConfirmedFloorE2E", "theme=$theme measurement=" + sent.id + " auditoriumId=$auditoriumId")
+        }
+        assertEquals(initialRequests + "/api/v2/measurements/mobile", requests.toList())
     }
 
     @Test
@@ -607,6 +724,7 @@ class AuditoriumNavigationTest {
         withAggregates: Boolean = false,
         onRetry: () -> Unit = {},
         measure: (suspend () -> SpeedTestResult)? = null,
+        measurementTransport: NetworkTransport = NetworkTransport.WIFI,
         systemLocale: Locale? = null,
         plans: () -> List<FloorPlan> = { listOfNotNull(plan) },
         api: ApiService? = null
@@ -623,6 +741,7 @@ class AuditoriumNavigationTest {
                 if (withAggregates) listOf(MobileHeatmapDto(3L, "128", "Стромынка", "Тестовый оператор", 64.125, 13.375, null, 3)) else emptyList()
             override suspend fun getAuditoriumMapRegions() = mappings
         }))
+        val measurementNetwork = NetworkState(1, measurementTransport, true, true, false)
         measurement = MeasurementViewModel(
             repository = MeasurementRepository(database.measurementDao()),
             speedTestService = object : SpeedTestService {
@@ -630,7 +749,7 @@ class AuditoriumNavigationTest {
             },
             networkMonitor = object : NetworkMonitor {
                 override val networkState = MutableStateFlow(
-                    if (measure == null) NetworkState.DISCONNECTED else NetworkState(1, NetworkTransport.WIFI, true, true, false)
+                    if (measure == null) NetworkState.DISCONNECTED else measurementNetwork
                 )
                 override fun getCurrentState() = networkState.value
             },
@@ -638,7 +757,10 @@ class AuditoriumNavigationTest {
                 override suspend fun <T> withSession(
                     network: NetworkState,
                     operation: suspend (MeasurementMetadataSource.Session) -> T
-                ): T = operation { MeasurementMetadata(bssid = "02:00:00:00:00:01") }
+                ): T = operation {
+                    if (measurementTransport == NetworkTransport.CELLULAR) MeasurementMetadata(operator = "Confirmed E2E")
+                    else MeasurementMetadata(bssid = "02:00:00:00:00:01")
+                }
             },
             campusLocationChecker = { CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE) },
             enqueueMeasurementRetry = { onRetry() }
@@ -662,7 +784,7 @@ class AuditoriumNavigationTest {
                     Box(if (compact) Modifier.width(320.dp).testTag("compact_viewport") else Modifier) {
                         MainScreen(
                             plans(), heatmap, measurement,
-                            NetworkState(1, NetworkTransport.WIFI, true, true, false)
+                            measurementNetwork
                         )
                     }
                 }
@@ -750,12 +872,14 @@ class AuditoriumNavigationTest {
         waitForDirectory()
     }
 
-    private fun tapDemoRoom(plan: FloorPlan) {
+    private fun tapDemoRoom(plan: FloorPlan) = tapRoom(plan, plan.regions.first())
+
+    private fun tapRoom(plan: FloorPlan, region: FloorRegion) {
         compose.onNodeWithTag("floor_plan").performTouchInput {
             val transform = requireNotNull(FloorPlanTransform.fit(
                 plan.displayBounds, Size(width.toFloat(), height.toFloat()), 24.dp.toPx()
             ))
-            click(transform.toScreen(plan.regions.first().labelPosition, 1f, Offset.Zero))
+            click(transform.toScreen(region.labelPosition, 1f, Offset.Zero))
         }
     }
 

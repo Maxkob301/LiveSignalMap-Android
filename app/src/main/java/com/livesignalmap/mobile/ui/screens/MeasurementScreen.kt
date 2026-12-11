@@ -466,6 +466,7 @@ private fun localOnlyReasonText(reason: LocalOnlyReason): String = stringResourc
         LocalOnlyReason.LOCATION_ACCURACY -> R.string.measurement_location_accuracy
         LocalOnlyReason.NETWORK_METADATA -> R.string.measurement_network_metadata_missing
         LocalOnlyReason.INVALID_SPEEDS -> R.string.measurement_invalid_speeds
+        LocalOnlyReason.DEMO_MODE -> R.string.measurement_demo_local
     }
 )
 internal fun formatMeasurementValue(value: Double, locale: Locale): String =

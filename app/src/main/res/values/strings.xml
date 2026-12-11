@@ -1,4 +1,8 @@
 <resources>
+    <string name="settings_title">Настройки</string>
+    <string name="settings_demo_mode">Демонстрационный режим</string>
+    <string name="map_demo_notice">Демо-режим. Синтетические данные</string>
+    <string name="measurement_demo_local">Замер начат в демо-режиме и сохранён только на устройстве</string>
     <string name="statistics_title">Статистика</string>
     <string name="map_period_24_hours">Последние 24 часа</string>
     <string name="map_period_7_days">Последние 7 дней</string>

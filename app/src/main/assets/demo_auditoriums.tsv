@@ -1,0 +1,297 @@
+STR20-F1-185	185	room_001
+STR20-F1-127	127	room_010
+STR20-F1-128	128	room_013
+STR20-F1-131	131	room_014
+STR20-F1-110	110	room_018
+STR20-F1-108	108	room_020
+STR20-F1-145Г	145г	room_021
+STR20-F1-130	130	room_023
+STR20-F1-139	139	room_025
+STR20-F1-126	126	room_026
+STR20-F1-133	133	room_029
+STR20-F1-105	105	room_030
+STR20-F1-114	114	room_031
+STR20-F1-121	121	room_032
+STR20-F1-147	147	room_033
+STR20-F1-112	112	room_040
+STR20-F1-145В	145в	room_042
+STR20-F1-143	143	room_043
+STR20-F1-107	107	room_044
+STR20-F1-118	118	room_046
+STR20-F1-123	123	room_048
+STR20-F1-113	113	room_050
+STR20-F1-116	116	room_051
+STR20-F1-149	149	room_052
+STR20-F1-117	117	room_055
+STR20-F1-134	134	room_060
+STR20-F1-132	132	room_061
+STR20-F1-191	191	room_063
+STR20-F1-145Б	145б	room_065
+STR20-F1-145А	145а	room_069
+STR20-F1-141	141	room_071
+STR20-F1-119	119	room_073
+STR20-F1-135	135	room_078
+STR20-F1-125.2	125.2	room_083
+STR20-F1-102	102	room_087
+STR20-F1-100	100	room_097
+STR20-F1-120	120	room_104
+STR20-F1-137	137	room_107
+STR20-F1-125.1	125.1	room_110
+STR20-F1-103	103	room_120
+STR20-F1-151	151	room_131
+STR20-F1-137.2	137.2	room_135
+STR20-F1-125	125	room_137
+STR20-F2-R-1w7	251б	str20-f2-1w7
+STR20-F2-R-1w8	271	str20-f2-1w8	str20-f2-20b
+STR20-F2-R-1w9	273	str20-f2-1w9
+STR20-F2-R-1wa	265	str20-f2-1wa
+STR20-F2-R-1wb	258	str20-f2-1wb
+STR20-F2-R-1wc	236	str20-f2-1wc
+STR20-F2-R-1wd	252	str20-f2-1wd
+STR20-F2-R-1we	211	str20-f2-1we	str20-f2-1yq	str20-f2-1zh
+STR20-F2-R-1wf	248	str20-f2-1wf
+STR20-F2-R-1wg	200а	str20-f2-1wg
+STR20-F2-R-1wh	285	str20-f2-1wh
+STR20-F2-R-1wi	203	str20-f2-1wi	str20-f2-1wx	str20-f2-1zg
+STR20-F2-R-1wj	259	str20-f2-1wj
+STR20-F2-R-1wl	17	str20-f2-1wl
+STR20-F2-R-1wm	231	str20-f2-1wm	str20-f2-1x7	str20-f2-1xi	str20-f2-1xj	str20-f2-1zb	str20-f2-1zc	str20-f2-1ze
+STR20-F2-R-1wn	228	str20-f2-1wn
+STR20-F2-R-1wo	216	str20-f2-1wo	str20-f2-1ym
+STR20-F2-R-1wp	14	str20-f2-1wp
+STR20-F2-R-1wq	225	str20-f2-1wq	str20-f2-1yu	str20-f2-1zs
+STR20-F2-R-1ws	10	str20-f2-1ws
+STR20-F2-R-1wt	235	str20-f2-1wt
+STR20-F2-R-1wu	258а	str20-f2-1wu
+STR20-F2-R-1wv	220б	str20-f2-1wv
+STR20-F2-R-1ww	12	str20-f2-1ww	str20-f2-1zn
+STR20-F2-R-1wy	260	str20-f2-1wy
+STR20-F2-R-1x0	217	str20-f2-1x0	str20-f2-1ya	str20-f2-1zi
+STR20-F2-R-1x1	242	str20-f2-1x1
+STR20-F2-R-1x2	13	str20-f2-1x2
+STR20-F2-R-1x3	215	str20-f2-1x3
+STR20-F2-R-1x5	279б	str20-f2-1x5	str20-f2-1zo
+STR20-F2-R-1x6	219	str20-f2-1x6
+STR20-F2-R-1x9	220, 220а	str20-f2-1x9
+STR20-F2-R-1xa	277	str20-f2-1xa
+STR20-F2-R-1xb	244	str20-f2-1xb
+STR20-F2-R-1xc	207	str20-f2-1xc	str20-f2-1xv	str20-f2-1y0	str20-f2-1zw	str20-f2-1zx
+STR20-F2-R-1xd	241л	str20-f2-1xd	str20-f2-1yi
+STR20-F2-R-1xe	251а	str20-f2-1xe
+STR20-F2-R-1xf	266	str20-f2-1xf
+STR20-F2-R-1xg	220в	str20-f2-1xg
+STR20-F2-R-1xk	241	str20-f2-1xk
+STR20-F2-R-1xl	233	str20-f2-1xl
+STR20-F2-R-1xm	275	str20-f2-1xm
+STR20-F2-R-1xn	254А	str20-f2-1xn
+STR20-F2-R-1xo	279	str20-f2-1xo
+STR20-F2-R-1xq	208	str20-f2-1xq
+STR20-F2-R-1xs	№6	str20-f2-1xs	str20-f2-1z0	str20-f2-1zf
+STR20-F2-R-1xt	218	str20-f2-1xt	str20-f2-201
+STR20-F2-R-1xu	267	str20-f2-1xu
+STR20-F2-R-1xx	226	str20-f2-1xx
+STR20-F2-R-1xy	251	str20-f2-1xy
+STR20-F2-R-1xz	239а	str20-f2-1xz
+STR20-F2-R-1y1	200	str20-f2-1y1
+STR20-F2-R-1y2	214	str20-f2-1y2
+STR20-F2-R-1y4	227	str20-f2-1y4
+STR20-F2-R-1y6	224	str20-f2-1y6
+STR20-F2-R-1y7	256	str20-f2-1y7
+STR20-F2-R-1y9	213	str20-f2-1y9
+STR20-F2-R-1yb	210	str20-f2-1yb	str20-f2-1zq
+STR20-F2-R-1yd	212	str20-f2-1yd
+STR20-F2-R-1ye	218а	str20-f2-1ye
+STR20-F2-R-1yf	18	str20-f2-1yf
+STR20-F2-R-1yg	264	str20-f2-1yg
+STR20-F2-R-1yh	249	str20-f2-1yh
+STR20-F2-R-1yj	263	str20-f2-1yj
+STR20-F2-R-1yk	№20	str20-f2-1yk
+STR20-F2-R-1yl	221	str20-f2-1yl
+STR20-F2-R-1yn	266б	str20-f2-1yn
+STR20-F2-R-1yo	283	str20-f2-1yo
+STR20-F2-R-1yp	202	str20-f2-1yp
+STR20-F2-R-1yr	253	str20-f2-1yr
+STR20-F2-R-1ys	262	str20-f2-1ys
+STR20-F2-R-1yt	204	str20-f2-1yt
+STR20-F2-R-1yw	269	str20-f2-1yw
+STR20-F2-R-1yx	223	str20-f2-1yx
+STR20-F2-R-1yy	230	str20-f2-1yy
+STR20-F2-R-1yz	281	str20-f2-1yz
+STR20-F2-R-1z1	246	str20-f2-1z1
+STR20-F2-R-1z2	254б	str20-f2-1z2
+STR20-F2-R-1z4	№4/5	str20-f2-1z4
+STR20-F2-R-1z6	224а	str20-f2-1z6
+STR20-F2-R-1z7	239б	str20-f2-1z7
+STR20-F2-R-1z8	206	str20-f2-1z8
+STR20-F2-R-1za	250	str20-f2-1za
+STR20-F2-R-1zj	200-в	str20-f2-1zj
+STR20-F2-R-1zk	11	str20-f2-1zk
+STR20-F2-R-1zl	261	str20-f2-1zl
+STR20-F2-R-1zm	8	str20-f2-1zm
+STR20-F2-R-1zp	№9	str20-f2-1zp
+STR20-F2-R-1zt	254	str20-f2-1zt
+STR20-F2-R-1zu	200-б	str20-f2-1zu
+STR20-F2-R-1zv	232	str20-f2-1zv
+STR20-F2-R-1zy	№3	str20-f2-1zy
+STR20-F2-R-1zz	222	str20-f2-1zz
+STR20-F2-R-202	200г	str20-f2-202
+STR20-F2-R-203	257	str20-f2-203
+STR20-F2-R-204	222а	str20-f2-204
+STR20-F2-R-205	241а	str20-f2-205
+STR20-F2-R-207	266а	str20-f2-207
+STR20-F2-R-208	234	str20-f2-208
+STR20-F2-R-209	7	str20-f2-209
+STR20-F2-R-20a	279а	str20-f2-20a
+STR20-F3-R-2qs	324	str20-f3-2qs	str20-f3-2ub
+STR20-F3-R-2qt	365	str20-f3-2qt	str20-f3-2qx
+STR20-F3-R-2qu	349а	str20-f3-2qu	str20-f3-2si
+STR20-F3-R-2qv	366	str20-f3-2qv
+STR20-F3-R-2qy	361	str20-f3-2qy
+STR20-F3-R-2qz	307	str20-f3-2qz
+STR20-F3-R-2r0	362	str20-f3-2r0
+STR20-F3-R-2r1	336.1	str20-f3-2r1
+STR20-F3-R-2r2	353	str20-f3-2r2
+STR20-F3-R-2r3	302	str20-f3-2r3	str20-f3-2ty	str20-f3-2u4
+STR20-F3-R-2r7	395	str20-f3-2r7
+STR20-F3-R-2r8	381	str20-f3-2r8
+STR20-F3-R-2r9	306	str20-f3-2r9
+STR20-F3-R-2ra	300	str20-f3-2ra	str20-f3-2sa	str20-f3-2sw	str20-f3-2t5	str20-f3-2te	str20-f3-2tw	str20-f3-2uo
+STR20-F3-R-2rb	325	str20-f3-2rb	str20-f3-2t8	str20-f3-2tb
+STR20-F3-R-2rd	346	str20-f3-2rd
+STR20-F3-R-2re	335а	str20-f3-2re
+STR20-F3-R-2rf	399	str20-f3-2rf
+STR20-F3-R-2rg	385	str20-f3-2rg
+STR20-F3-R-2rk	354	str20-f3-2rk	str20-f3-2ud
+STR20-F3-R-2rl	399в	str20-f3-2rl
+STR20-F3-R-2rn	339	str20-f3-2rn	str20-f3-2rw
+STR20-F3-R-2ro	332	str20-f3-2ro
+STR20-F3-R-2rp	368	str20-f3-2rp
+STR20-F3-R-2rt	323	str20-f3-2rt
+STR20-F3-R-2ru	314	str20-f3-2ru
+STR20-F3-R-2rv	333	str20-f3-2rv
+STR20-F3-R-2rx	309	str20-f3-2rx
+STR20-F3-R-2ry	307а	str20-f3-2ry	str20-f3-2so
+STR20-F3-R-2rz	360	str20-f3-2rz
+STR20-F3-R-2s0	337	str20-f3-2s0
+STR20-F3-R-2s1	359	str20-f3-2s1
+STR20-F3-R-2s2	315	str20-f3-2s2
+STR20-F3-R-2s5	327а	str20-f3-2s5
+STR20-F3-R-2s6	356	str20-f3-2s6
+STR20-F3-R-2s7	343	str20-f3-2s7
+STR20-F3-R-2s8	303	str20-f3-2s8
+STR20-F3-R-2s9	375	str20-f3-2s9
+STR20-F3-R-2sc	347	str20-f3-2sc
+STR20-F3-R-2se	330	str20-f3-2se
+STR20-F3-R-2sg	397	str20-f3-2sg
+STR20-F3-R-2sh	387	str20-f3-2sh
+STR20-F3-R-2sj	357	str20-f3-2sj	str20-f3-2ss
+STR20-F3-R-2sk	389	str20-f3-2sk
+STR20-F3-R-2sl	331	str20-f3-2sl
+STR20-F3-R-2sm	377	str20-f3-2sm
+STR20-F3-R-2sn	317	str20-f3-2sn
+STR20-F3-R-2sq	369	str20-f3-2sq
+STR20-F3-R-2sr	371	str20-f3-2sr
+STR20-F3-R-2st	311	str20-f3-2st
+STR20-F3-R-2sv	363	str20-f3-2sv
+STR20-F3-R-2sx	338	str20-f3-2sx	str20-f3-2uu
+STR20-F3-R-2sz	301	str20-f3-2sz	str20-f3-2tk
+STR20-F3-R-2t0	373	str20-f3-2t0
+STR20-F3-R-2t1	350	str20-f3-2t1
+STR20-F3-R-2t2	374	str20-f3-2t2
+STR20-F3-R-2t4	328	str20-f3-2t4
+STR20-F3-R-2t6	326	str20-f3-2t6
+STR20-F3-R-2t7	324а	str20-f3-2t7
+STR20-F3-R-2t9	370	str20-f3-2t9
+STR20-F3-R-2tc	399а	str20-f3-2tc	str20-f3-2uw
+STR20-F3-R-2td	341	str20-f3-2td
+STR20-F3-R-2tf	342	str20-f3-2tf
+STR20-F3-R-2tg	351	str20-f3-2tg
+STR20-F3-R-2th	335	str20-f3-2th
+STR20-F3-R-2ti	305	str20-f3-2ti
+STR20-F3-R-2tj	345	str20-f3-2tj
+STR20-F3-R-2tl	383	str20-f3-2tl
+STR20-F3-R-2tm	320	str20-f3-2tm
+STR20-F3-R-2to	329	str20-f3-2to
+STR20-F3-R-2tp	318	str20-f3-2tp
+STR20-F3-R-2tr	388	str20-f3-2tr
+STR20-F3-R-2ts	379	str20-f3-2ts
+STR20-F3-R-2tt	391	str20-f3-2tt
+STR20-F3-R-2tu	349б	str20-f3-2tu
+STR20-F3-R-2tv	327	str20-f3-2tv
+STR20-F3-R-2tx	344	str20-f3-2tx
+STR20-F3-R-2u0	320а	str20-f3-2u0
+STR20-F3-R-2u2	305а	str20-f3-2u2
+STR20-F3-R-2u3	348	str20-f3-2u3
+STR20-F3-R-2u5	319	str20-f3-2u5
+STR20-F3-R-2u6	333а	str20-f3-2u6	str20-f3-2uq
+STR20-F3-R-2u9	313	str20-f3-2u9
+STR20-F3-R-2ua	358	str20-f3-2ua
+STR20-F3-R-2ue	376	str20-f3-2ue
+STR20-F3-R-2uf	393	str20-f3-2uf
+STR20-F3-R-2ug	334	str20-f3-2ug
+STR20-F3-R-2uh	316	str20-f3-2uh
+STR20-F3-R-2uj	372	str20-f3-2uj
+STR20-F3-R-2uk	336	str20-f3-2uk
+STR20-F3-R-2ul	367	str20-f3-2ul
+STR20-F3-R-2un	321	str20-f3-2un
+STR20-F3-R-2up	304	str20-f3-2up
+STR20-F3-R-2ur	312	str20-f3-2ur
+STR20-F3-R-2ut	340	str20-f3-2ut
+STR20-F3-R-2uv	399б	str20-f3-2uv
+STR20-F4-R-39m	461	str20-f4-39m
+STR20-F4-R-39n	463	str20-f4-39n
+STR20-F4-R-39o	410	str20-f4-39o
+STR20-F4-R-39p	432	str20-f4-39p	str20-f4-3bv
+STR20-F4-R-39q	427а	str20-f4-39q
+STR20-F4-R-39r	401	str20-f4-39r	str20-f4-3a4	str20-f4-3ac	str20-f4-3ay	str20-f4-3az	str20-f4-3b1	str20-f4-3b9
+STR20-F4-R-39s	434	str20-f4-39s
+STR20-F4-R-39t	422	str20-f4-39t
+STR20-F4-R-39v	407	str20-f4-39v	str20-f4-3a5
+STR20-F4-R-39w	446	str20-f4-39w
+STR20-F4-R-39x	424	str20-f4-39x	str20-f4-3b2	str20-f4-3ba
+STR20-F4-R-3a1	440	str20-f4-3a1
+STR20-F4-R-3a2	431	str20-f4-3a2	str20-f4-3at	str20-f4-3be
+STR20-F4-R-3a3	411	str20-f4-3a3
+STR20-F4-R-3a6	412	str20-f4-3a6	str20-f4-3bf
+STR20-F4-R-3a7	441	str20-f4-3a7
+STR20-F4-R-3a8	418	str20-f4-3a8
+STR20-F4-R-3aa	433	str20-f4-3aa
+STR20-F4-R-3ab	405	str20-f4-3ab
+STR20-F4-R-3ad	429	str20-f4-3ad
+STR20-F4-R-3ae	447	str20-f4-3ae
+STR20-F4-R-3af	425	str20-f4-3af
+STR20-F4-R-3ah	439	str20-f4-3ah
+STR20-F4-R-3ai	436	str20-f4-3ai
+STR20-F4-R-3aj	453	str20-f4-3aj
+STR20-F4-R-3ak	428	str20-f4-3ak
+STR20-F4-R-3al	414	str20-f4-3al
+STR20-F4-R-3am	416	str20-f4-3am
+STR20-F4-R-3an	415	str20-f4-3an
+STR20-F4-R-3ao	413	str20-f4-3ao
+STR20-F4-R-3ap	402	str20-f4-3ap
+STR20-F4-R-3aq	455	str20-f4-3aq
+STR20-F4-R-3ar	444	str20-f4-3ar
+STR20-F4-R-3as	409	str20-f4-3as
+STR20-F4-R-3au	419	str20-f4-3au
+STR20-F4-R-3av	417	str20-f4-3av
+STR20-F4-R-3aw	455а	str20-f4-3aw
+STR20-F4-R-3ax	426а	str20-f4-3ax
+STR20-F4-R-3b0	442	str20-f4-3b0
+STR20-F4-R-3b3	423	str20-f4-3b3	str20-f4-3b8
+STR20-F4-R-3b5	451	str20-f4-3b5
+STR20-F4-R-3b6	Зал актовый	str20-f4-3b6
+STR20-F4-R-3b7	420	str20-f4-3b7
+STR20-F4-R-3bb	443	str20-f4-3bb
+STR20-F4-R-3bc	430а	str20-f4-3bc
+STR20-F4-R-3bg	421	str20-f4-3bg
+STR20-F4-R-3bi	426	str20-f4-3bi
+STR20-F4-R-3bj	430	str20-f4-3bj
+STR20-F4-R-3bl	427	str20-f4-3bl
+STR20-F4-R-3bm	406	str20-f4-3bm
+STR20-F4-R-3bn	457	str20-f4-3bn
+STR20-F4-R-3bo	435	str20-f4-3bo
+STR20-F4-R-3bp	438	str20-f4-3bp
+STR20-F4-R-3br	459	str20-f4-3br
+STR20-F4-R-3bs	408	str20-f4-3bs
+STR20-F4-R-3bu	406а	str20-f4-3bu
+STR20-F4-R-3bw	06а	str20-f4-3bw

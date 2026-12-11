@@ -36,6 +36,31 @@ class FloorMapLoaderTest {
     }
 
     @Test
+    fun productionCatalogLoadsAllConfirmedRegionsWithoutChangingTheirLabels() = runBlocking {
+        val result = FloorMapLoader.loadCatalog(FloorPlanCatalog.entries) { name ->
+            File("src/main/assets", name).readText()
+        }
+        assertTrue(result.errors.joinToString(), result.errors.isEmpty())
+        val plans = (2..4).map { floor -> result.plans.getValue(FloorPlanKey("str20", floor)) }
+        assertEquals(listOf(149, 150, 83), plans.map { it.regions.size })
+        val regions = plans.flatMap { it.regions }
+        assertTrue(regions.all { it.verified })
+        assertEquals(mapOf("room" to 319, "corridor" to 28, "service" to 35), regions.groupingBy { it.type }.eachCount())
+        assertTrue(regions.filter { it.type != "room" }.all { it.number == null })
+        val grouped = plans.flatMap { plan ->
+            plan.regions.filter { it.type == "room" && it.number != null }.groupBy { it.number }.values
+        }
+        assertEquals(254, grouped.size)
+        assertEquals(35, grouped.count { it.size > 1 })
+        assertEquals(66, regions.count { it.number == null })
+        assertEquals(
+            mapOf("220, 220а" to 1, "№6" to 3, "336.1" to 1, "06а" to 1, "Зал актовый" to 1),
+            regions.filter { it.number in setOf("220, 220а", "№6", "336.1", "06а", "Зал актовый") }
+                .groupingBy { it.number }.eachCount()
+        )
+    }
+
+    @Test
     fun v2LoadsDifferentPlanExtentsAndAllowsRepeatedLabelsAndSharedEdges() = runBlocking {
         val result = load(
             second to plan(second, rooms = listOf(

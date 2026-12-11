@@ -1,6 +1,8 @@
 package com.livesignalmap.mobile.ui.measurement
 
 import androidx.lifecycle.viewModelScope
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.local.dao.FakeMeasurementDao
 import com.livesignalmap.mobile.data.network.FakeNetworkMonitor
 import com.livesignalmap.mobile.data.network.MeasurementMetadataObservation
@@ -1344,6 +1346,65 @@ class MeasurementViewModelTest {
         assertEquals(listOf(verified), repository.getPendingMeasurements())
     }
 
+    @Test
+    fun demoMeasurementSavesRealResultWithoutSchedulingOrEnteringPendingQueue() = runTest {
+        val mode = AppModeStore(read = { "DEMO" })
+        var enqueued = 0
+        repository = MeasurementRepository(dao) { enqueued++ }
+        metadataSource.prepare = { it.recordWifi("aa:bb:cc:dd:ee:ff", -65) }
+        val result = SpeedTestResult(84.5, 23.75, 18.0)
+        recreateViewModel(appMode = mode) { result }
+
+        assertTrue(repository.measurements.first().isEmpty())
+        viewModel.startMeasurement()
+        runCurrent()
+
+        val saved = repository.measurements.first().single()
+        val success = viewModel.speedTestState.value as SpeedTestState.Success
+        assertSame(result, success.result.speedTest)
+        assertEquals(result.downloadMbps, saved.downloadSpeed, 0.0)
+        assertEquals(result.uploadMbps, saved.uploadSpeed, 0.0)
+        assertEquals(result.latencyMs, saved.latencyMs)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, success.savedStatus)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, saved.syncStatus)
+        assertEquals(LocalOnlyReason.DEMO_MODE, saved.localOnlyReason)
+        assertTrue(saved.capturedByApp)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
+        assertEquals(0, enqueued)
+    }
+
+    @Test
+    fun changingModeDuringMeasurementUsesStartingModeAndPreservesMainQueue() = runTest {
+        val mode = AppModeStore()
+        var enqueued = 0
+        repository = MeasurementRepository(dao) { enqueued++ }
+        metadataSource.prepare = { it.recordWifi("aa:bb:cc:dd:ee:ff", -65) }
+        var result = CompletableDeferred<SpeedTestResult>()
+        recreateViewModel(appMode = mode) { result.await() }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.Running, viewModel.speedTestState.value)
+        mode.select(AppMode.DEMO)
+        result.complete(SpeedTestResult(86.0, 25.0, 16.0))
+        runCurrent()
+        val pending = repository.getPendingMeasurements().single()
+
+        result = CompletableDeferred()
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.Running, viewModel.speedTestState.value)
+        mode.select(AppMode.MAIN)
+        result.complete(SpeedTestResult(77.0, 21.0, 22.0))
+        runCurrent()
+
+        assertEquals(listOf(pending), repository.getPendingMeasurements())
+        assertEquals(1, enqueued)
+        val demo = repository.measurements.first().single { it.id != pending.id }
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, demo.syncStatus)
+        assertEquals(LocalOnlyReason.DEMO_MODE, demo.localOnlyReason)
+    }
+
     private class FakeMetadataSource : MeasurementMetadataSource {
         var prepare: suspend (MeasurementMetadataObservation) -> Unit = {}
         var beforeVerification: suspend () -> Unit = {}
@@ -1373,6 +1434,7 @@ class MeasurementViewModelTest {
 
     private fun recreateViewModel(
         now: () -> Instant = { Instant.EPOCH },
+        appMode: AppModeStore = AppModeStore(),
         performSpeedTest: suspend () -> SpeedTestResult
     ) {
         viewModel.viewModelScope.cancel()
@@ -1385,7 +1447,8 @@ class MeasurementViewModelTest {
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
             elapsedMillis = { elapsedTimeMillis },
-            now = now
+            now = now,
+            appMode = appMode
         )
     }
 

@@ -3,12 +3,14 @@ package com.livesignalmap.mobile
 import android.app.Application
 import androidx.room.Room
 import androidx.work.WorkManager
+import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.local.AppDatabase
 import com.livesignalmap.mobile.data.local.MIGRATION_1_2
 import com.livesignalmap.mobile.data.local.MIGRATION_2_3
 import com.livesignalmap.mobile.data.local.MIGRATION_3_4
 import com.livesignalmap.mobile.data.location.AndroidCampusLocationChecker
 import com.livesignalmap.mobile.domain.service.CampusLocationChecker
+import com.livesignalmap.mobile.data.repository.DemoHeatmapSource
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpClientFactory
@@ -26,6 +28,16 @@ import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
 
 class LiveSignalMapApplication : Application() {
+    val appMode by lazy {
+        val preferences = getSharedPreferences("app_settings", MODE_PRIVATE)
+        AppModeStore(
+            read = { preferences.getString("app_mode", null) },
+            persist = { preferences.edit().putString("app_mode", it).apply() }
+        )
+    }
+    val demoHeatmapSource by lazy {
+        DemoHeatmapSource { assets.open("demo_auditoriums.tsv").bufferedReader().use { it.readText() } }
+    }
 
     val database: AppDatabase by lazy {
         Room.databaseBuilder(

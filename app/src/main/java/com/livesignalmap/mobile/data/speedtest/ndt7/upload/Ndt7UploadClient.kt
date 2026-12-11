@@ -2,7 +2,6 @@ package com.livesignalmap.mobile.data.speedtest.ndt7.upload
 
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
-import com.google.gson.JsonParser
 import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpException
 import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.MetricsCalculator
 import com.livesignalmap.mobile.data.speedtest.ndt7.metrics.Ndt7MetricsCalculator
@@ -177,7 +176,6 @@ internal class Ndt7UploadClient(
                 }
 
                 textMessages++
-                logMeasurement(text)
 
                 val measurement = try {
                     gson.fromJson(text, Ndt7Measurement::class.java)
@@ -228,36 +226,6 @@ internal class Ndt7UploadClient(
                         t !is ProtocolException && t !is SSLException
                 completion.onFailure(exception, recoverable)
                 connection.completeExceptionally(exception)
-            }
-            private fun logMeasurement(text: String) {
-                try {
-                    val root = JsonParser.parseString(text).asJsonObject
-
-                    val appInfo = root.get("AppInfo")
-                        ?.takeIf { it.isJsonObject }
-                        ?.asJsonObject
-
-                    val tcpInfo = root.get("TCPInfo")
-                        ?.takeIf { it.isJsonObject }
-                        ?.asJsonObject
-
-                    logger.info(
-                        "Upload statistics: " +
-                                "message=$textMessages, " +
-                                "hasAppInfo=${appInfo != null}, " +
-                                "appBytes=${appInfo?.get("NumBytes")}, " +
-                                "appElapsedTime=${appInfo?.get("ElapsedTime")}, " +
-                                "hasTCPInfo=${tcpInfo != null}, " +
-                                "tcpBytesReceived=${tcpInfo?.get("BytesReceived")}, " +
-                                "tcpElapsedTime=${tcpInfo?.get("ElapsedTime")}, " +
-                                "minRTT=${tcpInfo?.get("MinRTT")}"
-                    )
-                } catch (e: RuntimeException) {
-                    logger.warning(
-                        "Upload statistics inspection failed: " +
-                                e.javaClass.simpleName
-                    )
-                }
             }
         }
     }

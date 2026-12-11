@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.data.repository.toMeasurementEntity
@@ -49,7 +51,8 @@ class MeasurementViewModel(
     private val campusLocationChecker: CampusLocationChecker,
     private val now: () -> Instant = Instant::now,
     private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
-    private val enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {}
+    private val enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {},
+    private val appMode: AppModeStore = AppModeStore()
 ) : ViewModel() {
 
     private val networkGuard = MeasurementNetworkGuard(
@@ -101,6 +104,7 @@ class MeasurementViewModel(
 
     fun startMeasurement(auditoriumId: Long? = null) {
         if (measurementJob?.isCompleted == false) return
+        val allowServerSubmission = appMode.selection.value.mode == AppMode.MAIN
 
         measurementJob = viewModelScope.launch(
             start = CoroutineStart.UNDISPATCHED
@@ -184,7 +188,7 @@ class MeasurementViewModel(
                 // После начала записи дожидаемся её результата даже при отмене замера.
                 withContext(NonCancellable) {
                     _speedTestState.value = SpeedTestState.Saving
-                    val entity = result.toMeasurementEntity(UUID.randomUUID().toString())
+                    val entity = result.toMeasurementEntity(UUID.randomUUID().toString(), allowServerSubmission)
                     val savedStatus = saveResult(entity)
                     _speedTestState.value = SpeedTestState.Success(result, savedStatus, entity.localOnlyReason)
                 }
@@ -216,12 +220,7 @@ class MeasurementViewModel(
                 }
 
                 Logger.getLogger("NDT7").warning(
-                    "Measurement failed: " +
-                            "${e.javaClass.simpleName}: " +
-                            e.message.orEmpty().replace(
-                                Regex("(?i)(wss?|https?)://\\S+"),
-                                "[REDACTED_URL]"
-                            )
+                    "Measurement failed: ${e.javaClass.simpleName}"
                 )
 
                 _speedTestState.value = SpeedTestState.Error(
@@ -312,7 +311,8 @@ class MeasurementViewModel(
             networkMonitor: NetworkMonitor,
             metadataSource: MeasurementMetadataSource,
             campusLocationChecker: CampusLocationChecker,
-            enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {}
+            enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {},
+            appMode: AppModeStore = AppModeStore()
         ): ViewModelProvider.Factory {
 
             return object : ViewModelProvider.Factory {
@@ -333,7 +333,8 @@ class MeasurementViewModel(
                         networkMonitor = networkMonitor,
                         metadataSource = metadataSource,
                         campusLocationChecker = campusLocationChecker,
-                        enqueueMeasurementRetry = enqueueMeasurementRetry
+                        enqueueMeasurementRetry = enqueueMeasurementRetry,
+                        appMode = appMode
                     ) as T
                 }
             }

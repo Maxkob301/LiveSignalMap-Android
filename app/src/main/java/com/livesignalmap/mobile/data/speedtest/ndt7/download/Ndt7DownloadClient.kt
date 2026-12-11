@@ -86,9 +86,6 @@ internal class Ndt7DownloadClient(
 
             private var finalResult: Ndt7DownloadResult? = null
 
-            private var receivedBytes = 0L
-            private var binaryMessages = 0L
-            private var textMessages = 0L
 
             private fun fail(
                 webSocket: WebSocket,
@@ -129,16 +126,6 @@ internal class Ndt7DownloadClient(
             ) {
                 if (result.isCompleted) return
 
-                receivedBytes += bytes.size.toLong()
-                binaryMessages++
-
-                if (binaryMessages == 1L || binaryMessages % 100L == 0L) {
-                    logger.info(
-                        "Download data: messages=$binaryMessages, " +
-                                "bytes=$receivedBytes"
-                    )
-                }
-
                 accumulator?.recordBytes(bytes.size)
             }
 
@@ -147,15 +134,6 @@ internal class Ndt7DownloadClient(
                 text: String
             ) {
                 if (result.isCompleted) return
-
-                textMessages++
-
-                logger.info(
-                    "Download statistics: " +
-                            "textMessages=$textMessages, " +
-                            "binaryMessages=$binaryMessages, " +
-                            "receivedBytes=$receivedBytes"
-                )
 
                 if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
                     fail(
@@ -192,12 +170,7 @@ internal class Ndt7DownloadClient(
                 code: Int,
                 reason: String
             ) {
-                logger.info(
-                    "Download onClosing: code=$code, " +
-                            "bytes=$receivedBytes, " +
-                            "binaryMessages=$binaryMessages, " +
-                            "textMessages=$textMessages"
-                )
+                logger.info("Download onClosing: code=$code")
                 if (result.isCompleted) return
 
                 if (code != 1000) {

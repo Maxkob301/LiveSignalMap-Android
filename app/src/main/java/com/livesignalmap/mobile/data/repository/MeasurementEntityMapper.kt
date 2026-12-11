@@ -8,7 +8,10 @@ import com.livesignalmap.mobile.domain.model.LocalOnlyReason
 import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import com.livesignalmap.mobile.domain.model.NetworkTransport
 
-internal fun LiveSignalMeasurementResult.toMeasurementEntity(id: String): MeasurementEntity {
+internal fun LiveSignalMeasurementResult.toMeasurementEntity(
+    id: String,
+    allowServerSubmission: Boolean = true
+): MeasurementEntity {
     val bssid = MeasurementMetadataObservation.normalizeBssid(metadata.bssid)
     val operator = metadata.operator?.trim()?.takeIf { it.isNotEmpty() }
     val hasRequiredMetadata = when (transport) {
@@ -19,6 +22,7 @@ internal fun LiveSignalMeasurementResult.toMeasurementEntity(id: String): Measur
     val validSpeeds = speedTest.downloadMbps in 0.0..10_000.0 &&
         speedTest.uploadMbps in 0.0..10_000.0
     val reason = when {
+        !allowServerSubmission -> LocalOnlyReason.DEMO_MODE
         campusLocationStatus == CampusLocationStatus.OUTSIDE -> LocalOnlyReason.OUTSIDE_CAMPUS
         campusLocationStatus != CampusLocationStatus.INSIDE ->
             campusLocationReason ?: LocalOnlyReason.LOCATION_UNAVAILABLE

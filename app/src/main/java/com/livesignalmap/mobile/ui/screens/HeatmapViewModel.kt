@@ -2,9 +2,12 @@ package com.livesignalmap.mobile.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
+import com.livesignalmap.mobile.data.repository.DemoHeatmapSource
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -17,19 +20,51 @@ import java.time.Clock
 
 class HeatmapViewModel(
     private val repository: HeatmapRepository = HeatmapRepository(),
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    private val appMode: AppModeStore = AppModeStore(),
+    private val demoSource: DemoHeatmapSource? = null
 ) : ViewModel() {
     private var loadJob: Job? = null
     private var directoryJob: Job? = null
     private var generation = 0L
+    private val periods = mutableMapOf<AppMode, MeasurementPeriod>()
     private val wifiCache = mutableMapOf<MeasurementPeriod, List<WifiHeatmapDto>>()
     private val mobileCache = mutableMapOf<MeasurementPeriod, List<MobileHeatmapDto>>()
-    private val _uiState = MutableStateFlow(HeatmapUiState())
+    private var activeSelection = appMode.selection.value
+    private var realDirectory: AuditoriumDirectoryState = AuditoriumDirectoryState.Loading()
+    internal val realAuditoriumMappings get() = realDirectory.mappings
+    private val _uiState = MutableStateFlow(HeatmapUiState(appMode = activeSelection.mode))
 
     val uiState: StateFlow<HeatmapUiState> = _uiState.asStateFlow()
 
     init {
-        loadAuditoriumDirectory()
+        loadMap()
+        viewModelScope.launch {
+            appMode.selection.collect { selection ->
+                if (selection === activeSelection) return@collect
+                activeSelection = selection
+                loadJob?.cancel()
+                directoryJob?.cancel()
+                loadJob = null
+                directoryJob = null
+                val period = periods[selection.mode] ?: MeasurementPeriod.LAST_30_DAYS
+                _uiState.value = if (selection.mode == AppMode.DEMO) {
+                    HeatmapUiState(period = period, appMode = AppMode.DEMO)
+                } else {
+                    HeatmapUiState(
+                        period = period,
+                        wifi = HeatmapLayerState.Loading(wifiCache[period]),
+                        mobile = HeatmapLayerState.Loading(mobileCache[period]),
+                        directory = realDirectory
+                    )
+                }
+                loadMap()
+            }
+        }
+    }
+
+    private fun loadMap() {
+        if (activeSelection.mode == AppMode.MAIN) loadAuditoriumDirectory()
         loadHeatmap()
     }
 
@@ -43,8 +78,36 @@ class HeatmapViewModel(
     }
 
     private fun requestPeriod(period: MeasurementPeriod) {
+        val selection = activeSelection
+        if (selection !== appMode.selection.value) return
+        periods[selection.mode] = period
         val request = ++generation
         loadJob?.cancel()
+        if (selection.mode == AppMode.DEMO) {
+            _uiState.value = HeatmapUiState(period = period, appMode = AppMode.DEMO)
+            loadJob = viewModelScope.launch {
+                val snapshot = try {
+                    checkNotNull(demoSource).load(period)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (selection === appMode.selection.value && generation == request) {
+                    _uiState.update {
+                        if (snapshot == null) {
+                            it.copy(wifi = HeatmapLayerState.Failed(), mobile = HeatmapLayerState.Failed(),
+                                directory = AuditoriumDirectoryState.Failed(emptyList()))
+                        } else {
+                            it.copy(wifi = HeatmapLayerState.Loaded(snapshot.wifi),
+                                mobile = HeatmapLayerState.Loaded(snapshot.mobile),
+                                directory = AuditoriumDirectoryState.Loaded(snapshot.directory))
+                        }
+                    }
+                }
+            }
+            return
+        }
         val interval = period.endingAt(clock.instant())
         val previousWifi = wifiCache[period]
         val previousMobile = mobileCache[period]
@@ -55,14 +118,14 @@ class HeatmapViewModel(
         loadJob = viewModelScope.launch {
             launch {
                 val result = fetch(previousWifi) { repository.getWifiHeatmap(interval) }
-                if (generation == request) {
+                if (selection === appMode.selection.value && generation == request) {
                     if (result is HeatmapLayerState.Loaded) wifiCache[period] = result.data
                     _uiState.update { it.copy(wifi = result) }
                 }
             }
             launch {
                 val result = fetch(previousMobile) { repository.getMobileHeatmap(interval) }
-                if (generation == request) {
+                if (selection === appMode.selection.value && generation == request) {
                     if (result is HeatmapLayerState.Loaded) mobileCache[period] = result.data
                     _uiState.update { it.copy(mobile = result) }
                 }
@@ -82,19 +145,30 @@ class HeatmapViewModel(
     }
 
     fun loadAuditoriumDirectory() {
+        val selection = activeSelection
+        if (selection !== appMode.selection.value) return
+        if (selection.mode == AppMode.DEMO) {
+            loadHeatmap()
+            return
+        }
         if (directoryJob?.isCompleted == false) return
         directoryJob = viewModelScope.launch {
-            val previous = _uiState.value.directory
+            val previous = realDirectory
             _uiState.update { it.copy(directory = AuditoriumDirectoryState.Loading(previous.mappings)) }
             val directory = try {
                 AuditoriumDirectoryState.Loaded(repository.getAuditoriumMapRegions())
             } catch (e: CancellationException) {
-                _uiState.update { it.copy(directory = previous) }
+                if (selection === appMode.selection.value) {
+                    _uiState.update { it.copy(directory = previous) }
+                }
                 throw e
             } catch (_: Exception) {
                 AuditoriumDirectoryState.Failed(previous.mappings)
             }
-            _uiState.update { it.copy(directory = directory) }
+            if (selection === appMode.selection.value) {
+                realDirectory = directory
+                _uiState.update { it.copy(directory = directory) }
+            }
         }
     }
 }

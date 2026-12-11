@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -118,6 +119,15 @@ internal fun MeasurementScreen(
             } else {
                 viewModel.startMeasurement(auditoriumId)
             }
+        }
+    }
+
+    (speedTestState as? SpeedTestState.ConfirmMLabConsent)?.let { prompt ->
+        key(prompt) {
+            MLabConsentDialog(
+                onDismiss = { viewModel.respondToMLabConsent(prompt, null) },
+                onAccept = { viewModel.respondToMLabConsent(prompt, it) }
+            )
         }
     }
 
@@ -240,7 +250,7 @@ internal fun MeasurementControls(
                 }
             }
         }
-        is SpeedTestState.ConfirmLocal -> Unit
+        is SpeedTestState.ConfirmLocal, is SpeedTestState.ConfirmMLabConsent -> Unit
         SpeedTestState.Saving -> {
             SignalCard { SignalLoading(stringResource(R.string.measurement_saving)) }
         }

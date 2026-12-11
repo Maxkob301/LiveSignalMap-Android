@@ -9,6 +9,8 @@ sealed interface SpeedTestState {
 
     data object Idle : SpeedTestState
 
+    class ConfirmMLabConsent internal constructor() : SpeedTestState
+
     data object CheckingLocation : SpeedTestState
 
     data class ConfirmLocal(val check: CampusLocationCheck) : SpeedTestState

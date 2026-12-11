@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import androidx.work.WorkManager
 import com.livesignalmap.mobile.data.AppModeStore
+import com.livesignalmap.mobile.data.MLabConsentStore
 import com.livesignalmap.mobile.data.local.AppDatabase
 import com.livesignalmap.mobile.data.local.MIGRATION_1_2
 import com.livesignalmap.mobile.data.local.MIGRATION_2_3
@@ -28,11 +29,23 @@ import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
 
 class LiveSignalMapApplication : Application() {
+    private val appSettings by lazy { getSharedPreferences("app_settings", MODE_PRIVATE) }
+
     val appMode by lazy {
-        val preferences = getSharedPreferences("app_settings", MODE_PRIVATE)
         AppModeStore(
-            read = { preferences.getString("app_mode", null) },
-            persist = { preferences.edit().putString("app_mode", it).apply() }
+            read = { appSettings.getString("app_mode", null) },
+            persist = { appSettings.edit().putString("app_mode", it).apply() }
+        )
+    }
+    val mLabConsent by lazy {
+        val key = "mlab_consent_notice_version"
+        MLabConsentStore(
+            readVersion = { appSettings.getInt(key, 0) },
+            persistVersion = { version ->
+                val editor = appSettings.edit()
+                if (version == null) editor.remove(key) else editor.putInt(key, version)
+                editor.apply()
+            }
         )
     }
     val demoHeatmapSource by lazy {

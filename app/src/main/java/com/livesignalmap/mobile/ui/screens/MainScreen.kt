@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Map
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +60,7 @@ import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
+import com.livesignalmap.mobile.ui.components.SignalCard
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
 import com.livesignalmap.mobile.ui.statistics.StatisticsScreen
 import com.livesignalmap.mobile.ui.statistics.StatisticsViewModel
@@ -90,6 +94,7 @@ fun MainScreen() {
             metadataSource = application.measurementMetadataSource,
             campusLocationChecker = application.campusLocationChecker,
             appMode = application.appMode,
+            mLabConsent = application.mLabConsent,
             enqueueMeasurementRetry = { measurement ->
                 val failure = measurement.syncFailure
                 if (failure != null && application.measurementSynchronizer.requeue(measurement.id, failure)) {
@@ -216,7 +221,9 @@ internal fun MainScreen(
                     StatisticsScreen(statistics, measurementViewModel, auditoriumLabels, openMeasurements, screenModifier)
                 }
                 MainTab.SETTINGS -> {
-                    if (onModeSelected != null) SettingsScreen(screenModifier, heatmapState.appMode, onModeSelected)
+                    if (onModeSelected != null) {
+                        SettingsScreen(screenModifier, heatmapState.appMode, onModeSelected, measurementViewModel)
+                    }
                 }
             }
         }
@@ -266,19 +273,43 @@ private fun MainNavigation(selectedTab: MainTab, showSettings: Boolean, onTab: (
 }
 
 @Composable
-private fun SettingsScreen(modifier: Modifier, mode: AppMode, onModeSelected: (AppMode) -> Unit) {
+private fun SettingsScreen(
+    modifier: Modifier,
+    mode: AppMode,
+    onModeSelected: (AppMode) -> Unit,
+    measurementViewModel: MeasurementViewModel
+) {
     val label = stringResource(R.string.settings_demo_mode)
-    Row(
-        modifier = modifier.padding(SignalSpacing.Medium),
-        horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Medium),
-        verticalAlignment = Alignment.Top
+    val consentRemembered by measurementViewModel.mLabConsentRemembered.collectAsStateWithLifecycle()
+    var showTerms by rememberSaveable { mutableStateOf(false) }
+    if (showTerms) MLabConsentDialog(onDismiss = { showTerms = false })
+
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(SignalSpacing.Medium),
+        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
     ) {
-        Text(label, Modifier.weight(1f).padding(top = SignalSpacing.Medium))
-        Switch(
-            checked = mode == AppMode.DEMO,
-            onCheckedChange = { onModeSelected(if (it) AppMode.DEMO else AppMode.MAIN) },
-            modifier = Modifier.semantics { contentDescription = label }
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Medium),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, Modifier.weight(1f))
+            Switch(
+                checked = mode == AppMode.DEMO,
+                onCheckedChange = { onModeSelected(if (it) AppMode.DEMO else AppMode.MAIN) },
+                modifier = Modifier.semantics { contentDescription = label }
+            )
+        }
+        SignalCard {
+            TextButton(onClick = { showTerms = true }) { Text(stringResource(R.string.mlab_view_terms)) }
+            if (consentRemembered) {
+                Text(stringResource(R.string.mlab_revocation_effect))
+                TextButton(onClick = measurementViewModel::revokeMLabConsent) {
+                    Text(stringResource(R.string.mlab_revoke_consent))
+                }
+            } else {
+                Text(stringResource(R.string.mlab_no_remembered_consent))
+            }
+        }
     }
 }
 

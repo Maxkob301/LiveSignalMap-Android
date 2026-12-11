@@ -1,5 +1,7 @@
 package com.livesignalmap.mobile.ui.screens
 
+import com.livesignalmap.mobile.data.MLabConsentStore
+
 import android.Manifest
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
@@ -763,7 +765,8 @@ class AuditoriumNavigationTest {
                 }
             },
             campusLocationChecker = { CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE) },
-            enqueueMeasurementRetry = { onRetry() }
+            enqueueMeasurementRetry = { onRetry() },
+            mLabConsent = MLabConsentStore(readVersion = { MLabConsentStore.CURRENT_NOTICE_VERSION })
         )
         compose.runOnUiThread {
             val transparent = android.graphics.Color.TRANSPARENT

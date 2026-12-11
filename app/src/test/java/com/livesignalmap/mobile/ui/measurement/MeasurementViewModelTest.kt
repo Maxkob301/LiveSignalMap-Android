@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import com.livesignalmap.mobile.data.AppMode
 import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.MLabConsentStore
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.data.local.dao.FakeMeasurementDao
 import com.livesignalmap.mobile.data.network.FakeNetworkMonitor
 import com.livesignalmap.mobile.data.network.MeasurementMetadataObservation
@@ -1569,6 +1570,113 @@ class MeasurementViewModelTest {
         assertEquals(1, repository.measurements.first().size)
     }
 
+    @Test
+    fun quotaIsSharedAcrossModesAndWallClockChangesDoNotReleaseIt() = runTest {
+        val mode = AppModeStore()
+        val quota = quotaWithOneSlotLeft()
+        var wallTime = Instant.parse("2026-12-11T12:00:00Z")
+        var calls = 0
+        recreateViewModel(now = { wallTime }, appMode = mode, mLabQuota = quota) {
+            calls++
+            consentTestResult
+        }
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(1, calls)
+
+        mode.select(AppMode.DEMO)
+        wallTime = wallTime.plus(Duration.ofDays(30))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        wallTime = wallTime.minus(Duration.ofDays(60))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        assertEquals(1, calls)
+        assertEquals(1, repository.measurements.first().size)
+
+        elapsedTimeMillis += Duration.ofHours(24).toMillis()
+        runCurrent()
+        assertEquals(1, calls)
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun consentDeclineVpnAndCancellationBeforeServiceLeaveTheLastSlotAvailable() = runTest {
+        val quota = quotaWithOneSlotLeft()
+        val consent = MLabConsentStore()
+        var calls = 0
+        recreateViewModel(mLabConsent = consent, mLabQuota = quota) { calls++; consentTestResult }
+        viewModel.startMeasurement()
+        viewModel.respondToMLabConsent(consentPrompt(), null)
+        runCurrent()
+
+        val normal = networkMonitor.getCurrentState()
+        networkMonitor.updateState(normal.copy(isVpnActive = true))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.Error)
+        networkMonitor.updateState(normal)
+
+        val location = CompletableDeferred<CampusLocationCheck>()
+        checkCampusLocation = { location.await() }
+        viewModel.startMeasurement()
+        viewModel.respondToMLabConsent(consentPrompt(), true)
+        runCurrent()
+        assertEquals(SpeedTestState.CheckingLocation, viewModel.speedTestState.value)
+        viewModel.cancelMeasurement()
+        runCurrent()
+        assertEquals(0, calls)
+
+        location.complete(CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(1, calls)
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.Success)
+    }
+
+    @Test
+    fun cancellationAfterEnteringServiceSpendsQuota() = runTest {
+        val quota = quotaWithOneSlotLeft()
+        var calls = 0
+        val result = CompletableDeferred<SpeedTestResult>()
+        recreateViewModel(mLabQuota = quota) { calls++; result.await() }
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(1, calls)
+        viewModel.cancelMeasurement()
+        runCurrent()
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        assertEquals(1, calls)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun serviceFailureSpendsQuota() = runTest {
+        val quota = quotaWithOneSlotLeft()
+        var calls = 0
+        recreateViewModel(mLabQuota = quota) { calls++; error("test failure") }
+        viewModel.startMeasurement()
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.Error)
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        assertEquals(1, calls)
+    }
+
+    private suspend fun quotaWithOneSlotLeft(): MLabMeasurementQuota =
+        MLabMeasurementQuota(elapsedMillis = { elapsedTimeMillis }).also { quota ->
+            repeat(39) { quota.reserve() }
+        }
+
     private fun consentPrompt(): SpeedTestState.ConfirmMLabConsent =
         viewModel.speedTestState.value as SpeedTestState.ConfirmMLabConsent
 
@@ -1605,6 +1713,7 @@ class MeasurementViewModelTest {
         now: () -> Instant = { Instant.EPOCH },
         appMode: AppModeStore = AppModeStore(),
         mLabConsent: MLabConsentStore = rememberedMLabConsent,
+        mLabQuota: MLabMeasurementQuota = MLabMeasurementQuota(),
         performSpeedTest: suspend () -> SpeedTestResult
     ) {
         viewModel.viewModelScope.cancel()
@@ -1619,7 +1728,8 @@ class MeasurementViewModelTest {
             elapsedMillis = { elapsedTimeMillis },
             now = now,
             appMode = appMode,
-            mLabConsent = mLabConsent
+            mLabConsent = mLabConsent,
+            mLabQuota = mLabQuota
         )
     }
 

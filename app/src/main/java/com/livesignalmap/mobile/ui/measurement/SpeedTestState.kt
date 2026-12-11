@@ -4,6 +4,7 @@ import com.livesignalmap.mobile.domain.model.LiveSignalMeasurementResult
 import com.livesignalmap.mobile.domain.model.CampusLocationCheck
 import com.livesignalmap.mobile.domain.model.LocalOnlyReason
 import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
+import java.time.Duration
 
 sealed interface SpeedTestState {
 
@@ -18,6 +19,8 @@ sealed interface SpeedTestState {
     data object Running : SpeedTestState
 
     data object Saving : SpeedTestState
+
+    data class QuotaReached(val retryAfter: Duration) : SpeedTestState
 
     data class Success(
         val result: LiveSignalMeasurementResult,

@@ -95,6 +95,7 @@ fun MainScreen() {
             campusLocationChecker = application.campusLocationChecker,
             appMode = application.appMode,
             mLabConsent = application.mLabConsent,
+            mLabQuota = application.mLabMeasurementQuota,
             enqueueMeasurementRetry = { measurement ->
                 val failure = measurement.syncFailure
                 if (failure != null && application.measurementSynchronizer.requeue(measurement.id, failure)) {

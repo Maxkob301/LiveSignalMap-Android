@@ -296,6 +296,15 @@ internal fun MeasurementControls(
                 MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
             }
         }
+        is SpeedTestState.QuotaReached -> {
+            val minutes = (state.retryAfter.toMillis() + 59_999) / 60_000
+            val wait = if (minutes < 60) stringResource(R.string.measurement_quota_minutes, minutes)
+                else stringResource(R.string.measurement_quota_hours_minutes, minutes / 60, minutes % 60)
+            SignalCard {
+                SignalNotice(stringResource(R.string.measurement_quota_reached, wait))
+                MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
+            }
+        }
     }
 }
 

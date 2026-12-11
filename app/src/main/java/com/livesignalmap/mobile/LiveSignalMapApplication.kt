@@ -1,10 +1,13 @@
 package com.livesignalmap.mobile
 
 import android.app.Application
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.room.Room
 import androidx.work.WorkManager
 import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.MLabConsentStore
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.data.local.AppDatabase
 import com.livesignalmap.mobile.data.local.MIGRATION_1_2
 import com.livesignalmap.mobile.data.local.MIGRATION_2_3
@@ -27,6 +30,7 @@ import com.livesignalmap.mobile.data.sync.MeasurementSynchronizer
 import com.livesignalmap.mobile.data.sync.MeasurementSyncWork
 import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
+import kotlinx.coroutines.Dispatchers
 
 class LiveSignalMapApplication : Application() {
     private val appSettings by lazy { getSharedPreferences("app_settings", MODE_PRIVATE) }
@@ -50,6 +54,18 @@ class LiveSignalMapApplication : Application() {
     }
     val demoHeatmapSource by lazy {
         DemoHeatmapSource { assets.open("demo_auditoriums.tsv").bufferedReader().use { it.readText() } }
+    }
+
+    val mLabMeasurementQuota by lazy {
+        val key = "mlab_measurement_quota"
+        MLabMeasurementQuota(
+            elapsedMillis = SystemClock::elapsedRealtime,
+            bootCount = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
+                .takeIf { it >= 0 },
+            read = { appSettings.getString(key, null) },
+            persist = { check(appSettings.edit().putString(key, it).commit()) },
+            io = Dispatchers.IO
+        )
     }
 
     val database: AppDatabase by lazy {
@@ -85,7 +101,8 @@ class LiveSignalMapApplication : Application() {
         Ndt7SpeedTestService(
             locateClient = Ndt7LocateClient(ndt7HttpClient),
             downloadClient = Ndt7DownloadClient(ndt7HttpClient),
-            uploadClient = Ndt7UploadClient(ndt7HttpClient)
+            uploadClient = Ndt7UploadClient(ndt7HttpClient),
+            reserveAdditionalDownload = mLabMeasurementQuota::reserve
         )
     }
     val networkMonitor: NetworkMonitor by lazy {

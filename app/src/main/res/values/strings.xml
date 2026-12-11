@@ -1,4 +1,7 @@
 <resources>
+    <string name="measurement_quota_reached">Исчерпан локальный лимит M-Lab (40 запусков за 24 часа). Следующее измерение будет доступно примерно через %1$s</string>
+    <string name="measurement_quota_minutes">%1$d мин.</string>
+    <string name="measurement_quota_hours_minutes">%1$d ч %2$d мин.</string>
     <string name="mlab_notice_title">Измерение скорости с M-Lab</string>
     <string name="mlab_notice_collection">LiveSignalMap использует исследовательскую платформу Measurement Lab (M-Lab). Она получает ваш публичный IP-адрес, результаты и время измерения, а также технические параметры соединения.</string>
     <string name="mlab_notice_publication">Данные измерений, включая публичный IP-адрес, публикуются в открытом исследовательском наборе и хранятся бессрочно. Обработка может происходить за пределами России.</string>

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.livesignalmap.mobile.data.AppMode
 import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.MLabConsentStore
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.data.repository.toMeasurementEntity
@@ -55,7 +56,8 @@ class MeasurementViewModel(
     private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
     private val enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {},
     private val appMode: AppModeStore = AppModeStore(),
-    private val mLabConsent: MLabConsentStore = MLabConsentStore()
+    private val mLabConsent: MLabConsentStore = MLabConsentStore(),
+    private val mLabQuota: MLabMeasurementQuota = MLabMeasurementQuota()
 ) : ViewModel() {
 
     private val networkGuard = MeasurementNetworkGuard(
@@ -179,7 +181,7 @@ class MeasurementViewModel(
                         }
                         currentCoroutineContext().ensureActive()
                         val startedAt = now()
-                        val speedTest = speedTestService.measure()
+                        val speedTest = mLabQuota.measure(speedTestService::measure)
                         currentCoroutineContext().ensureActive()
                         LiveSignalMeasurementResult(
                             speedTest = speedTest,
@@ -221,6 +223,9 @@ class MeasurementViewModel(
                     message = "Сетевое подключение изменилось. " +
                             "Попробуйте выполнить измерение ещё раз"
                 )
+
+            } catch (e: MLabMeasurementQuota.Exhausted) {
+                _speedTestState.value = SpeedTestState.QuotaReached(e.retryAfter)
 
             } catch (e: Exception) {
                 if (!isActive) {
@@ -349,7 +354,8 @@ class MeasurementViewModel(
             campusLocationChecker: CampusLocationChecker,
             enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {},
             appMode: AppModeStore = AppModeStore(),
-            mLabConsent: MLabConsentStore = MLabConsentStore()
+            mLabConsent: MLabConsentStore = MLabConsentStore(),
+            mLabQuota: MLabMeasurementQuota = MLabMeasurementQuota()
         ): ViewModelProvider.Factory {
 
             return object : ViewModelProvider.Factory {
@@ -372,7 +378,8 @@ class MeasurementViewModel(
                         campusLocationChecker = campusLocationChecker,
                         enqueueMeasurementRetry = enqueueMeasurementRetry,
                         appMode = appMode,
-                        mLabConsent = mLabConsent
+                        mLabConsent = mLabConsent,
+                        mLabQuota = mLabQuota
                     ) as T
                 }
             }

@@ -4,6 +4,10 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
+import com.livesignalmap.mobile.data.MLabConsentStore
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.data.repository.toMeasurementEntity
@@ -16,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -49,13 +54,17 @@ class MeasurementViewModel(
     private val campusLocationChecker: CampusLocationChecker,
     private val now: () -> Instant = Instant::now,
     private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
-    private val enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {}
+    private val enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {},
+    private val appMode: AppModeStore = AppModeStore(),
+    private val mLabConsent: MLabConsentStore = MLabConsentStore(),
+    private val mLabQuota: MLabMeasurementQuota = MLabMeasurementQuota()
 ) : ViewModel() {
 
     private val networkGuard = MeasurementNetworkGuard(
         networkMonitor = networkMonitor
     )
-    private var measurementJob: Job? = null
+    @Volatile private var measurementJob: Job? = null
+    @Volatile private var mLabConfirmation: PendingMLabConsent? = null
     private var localConfirmation: CompletableDeferred<Unit>? = null
 
     private val _speedTestState =
@@ -63,6 +72,8 @@ class MeasurementViewModel(
 
     val speedTestState: StateFlow<SpeedTestState> =
         _speedTestState.asStateFlow()
+
+    val mLabConsentRemembered = mLabConsent.isRemembered
 
     private val _historyUnavailable = MutableStateFlow(false)
     val historyUnavailable: StateFlow<Boolean> = _historyUnavailable.asStateFlow()
@@ -99,12 +110,15 @@ class MeasurementViewModel(
         MeasurementNetworkValidator.validate(networkMonitor.getCurrentState()) ==
             MeasurementNetworkValidationResult.ALLOWED
 
+    @Synchronized
     fun startMeasurement(auditoriumId: Long? = null) {
         if (measurementJob?.isCompleted == false) return
+        val allowServerSubmission = appMode.selection.value.mode == AppMode.MAIN
 
-        measurementJob = viewModelScope.launch(
+        viewModelScope.launch(
             start = CoroutineStart.UNDISPATCHED
         ) {
+            measurementJob = currentCoroutineContext().job
             try {
                 val currentNetworkState =
                     networkMonitor.getCurrentState()
@@ -125,6 +139,8 @@ class MeasurementViewModel(
                     return@launch
                 }
 
+                awaitMLabConsent()
+                ensureActive()
                 _speedTestState.value = SpeedTestState.CheckingLocation
                 val location = campusLocationChecker.check().at(elapsedMillis())
                 confirmLocalIfNeeded(location)
@@ -165,7 +181,7 @@ class MeasurementViewModel(
                         }
                         currentCoroutineContext().ensureActive()
                         val startedAt = now()
-                        val speedTest = speedTestService.measure()
+                        val speedTest = mLabQuota.measure(speedTestService::measure)
                         currentCoroutineContext().ensureActive()
                         LiveSignalMeasurementResult(
                             speedTest = speedTest,
@@ -184,7 +200,7 @@ class MeasurementViewModel(
                 // После начала записи дожидаемся её результата даже при отмене замера.
                 withContext(NonCancellable) {
                     _speedTestState.value = SpeedTestState.Saving
-                    val entity = result.toMeasurementEntity(UUID.randomUUID().toString())
+                    val entity = result.toMeasurementEntity(UUID.randomUUID().toString(), allowServerSubmission)
                     val savedStatus = saveResult(entity)
                     _speedTestState.value = SpeedTestState.Success(result, savedStatus, entity.localOnlyReason)
                 }
@@ -208,6 +224,9 @@ class MeasurementViewModel(
                             "Попробуйте выполнить измерение ещё раз"
                 )
 
+            } catch (e: MLabMeasurementQuota.Exhausted) {
+                _speedTestState.value = SpeedTestState.QuotaReached(e.retryAfter)
+
             } catch (e: Exception) {
                 if (!isActive) {
                     _speedTestState.value = SpeedTestState.Idle
@@ -216,12 +235,7 @@ class MeasurementViewModel(
                 }
 
                 Logger.getLogger("NDT7").warning(
-                    "Measurement failed: " +
-                            "${e.javaClass.simpleName}: " +
-                            e.message.orEmpty().replace(
-                                Regex("(?i)(wss?|https?)://\\S+"),
-                                "[REDACTED_URL]"
-                            )
+                    "Measurement failed: ${e.javaClass.simpleName}"
                 )
 
                 _speedTestState.value = SpeedTestState.Error(
@@ -243,6 +257,32 @@ class MeasurementViewModel(
 
     fun cancelMeasurement() {
         measurementJob?.cancel()
+    }
+
+    fun respondToMLabConsent(prompt: SpeedTestState.ConfirmMLabConsent, remember: Boolean?) {
+        val pending = mLabConfirmation ?: return
+        if (pending.prompt === prompt) pending.response.complete(remember)
+    }
+
+    fun revokeMLabConsent() = mLabConsent.revoke()
+
+    private suspend fun awaitMLabConsent() {
+        if (mLabConsent.isRemembered.value) return
+        val pending = PendingMLabConsent()
+        mLabConfirmation = pending
+        _speedTestState.value = pending.prompt
+        try {
+            val remember = pending.response.await() ?: throw CancellationException()
+            currentCoroutineContext().ensureActive()
+            if (remember) mLabConsent.remember()
+        } finally {
+            mLabConfirmation = null
+        }
+    }
+
+    private class PendingMLabConsent {
+        val prompt = SpeedTestState.ConfirmMLabConsent()
+        val response = CompletableDeferred<Boolean?>()
     }
 
     fun confirmLocalMeasurement() {
@@ -312,7 +352,10 @@ class MeasurementViewModel(
             networkMonitor: NetworkMonitor,
             metadataSource: MeasurementMetadataSource,
             campusLocationChecker: CampusLocationChecker,
-            enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {}
+            enqueueMeasurementRetry: suspend (MeasurementEntity) -> Unit = {},
+            appMode: AppModeStore = AppModeStore(),
+            mLabConsent: MLabConsentStore = MLabConsentStore(),
+            mLabQuota: MLabMeasurementQuota = MLabMeasurementQuota()
         ): ViewModelProvider.Factory {
 
             return object : ViewModelProvider.Factory {
@@ -333,7 +376,10 @@ class MeasurementViewModel(
                         networkMonitor = networkMonitor,
                         metadataSource = metadataSource,
                         campusLocationChecker = campusLocationChecker,
-                        enqueueMeasurementRetry = enqueueMeasurementRetry
+                        enqueueMeasurementRetry = enqueueMeasurementRetry,
+                        appMode = appMode,
+                        mLabConsent = mLabConsent,
+                        mLabQuota = mLabQuota
                     ) as T
                 }
             }

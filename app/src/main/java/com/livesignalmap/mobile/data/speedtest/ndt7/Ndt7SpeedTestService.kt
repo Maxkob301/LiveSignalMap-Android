@@ -22,7 +22,8 @@ internal class Ndt7SpeedTestService(
     private val uploadClient: Ndt7UploadClient,
     private val maxServerAttempts: Int = 3,
     private val totalTimeoutMillis: Long = 90_000L,
-    private val now: () -> Instant = Instant::now
+    private val now: () -> Instant = Instant::now,
+    private val reserveAdditionalDownload: suspend () -> Unit = {}
 ) : SpeedTestService {
     private val logger = Logger.getLogger("NDT7")
     private val retryNotBefore = AtomicReference(Instant.MIN)
@@ -55,7 +56,7 @@ internal class Ndt7SpeedTestService(
                 retryNotBefore.updateAndGet { maxOf(it, retryAt) }
             }
             if (deadline != null) {
-                logger.warning("${e.message}: Retry-After until $deadline")
+                logger.warning("HTTP ${e.statusCode}: Retry-After until $deadline")
             }
             val remaining = deadline?.let {
                 maxOf(Duration.ZERO, Duration.between(limitedAt, it))
@@ -71,6 +72,7 @@ internal class Ndt7SpeedTestService(
         var server: Ndt7Server? = null
         var downloadResult: Ndt7DownloadResult? = null
         var lastException: IOException? = null
+        var downloadAttempted = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val target = if (server != null) {
@@ -85,6 +87,8 @@ internal class Ndt7SpeedTestService(
             try {
                 if (downloadResult == null) {
                     checkUrlExpiry(target.downloadUrl)
+                    if (downloadAttempted) reserveAdditionalDownload()
+                    downloadAttempted = true
                     logger.info("Attempt ${attemptedMachines.size}: Download started")
                     downloadResult = downloadClient.measure(target.downloadUrl)
                     logger.info("Download completed")
@@ -145,7 +149,12 @@ internal class Ndt7SpeedTestService(
     }
 
     private fun logAttemptFailure(attempt: Int, exception: IOException) {
-        logger.warning("Attempt $attempt failed: ${redactUrls(exception.message)}")
+        val error = if (exception is Ndt7HttpException) {
+            "HTTP ${exception.statusCode}"
+        } else {
+            exception.javaClass.simpleName
+        }
+        logger.warning("Attempt $attempt failed: $error")
         if (exception is Ndt7HttpException) {
             exception.originalErrorType?.let { type ->
                 logger.warning("Cause: $type: HTTP ${exception.statusCode}")
@@ -153,13 +162,10 @@ internal class Ndt7SpeedTestService(
         }
         var cause = exception.cause
         while (cause != null) {
-            logger.warning("Cause: ${cause.javaClass.simpleName}: ${redactUrls(cause.message)}")
+            logger.warning("Cause: ${cause.javaClass.simpleName}")
             cause = cause.cause
         }
     }
-
-    private fun redactUrls(message: String?): String =
-        message.orEmpty().replace(Regex("(?i)(wss?|https?)://\\S+"), "[REDACTED_URL]")
 
     private class ExpiredUrlException : IOException("Signed NDT7 URL has expired")
 

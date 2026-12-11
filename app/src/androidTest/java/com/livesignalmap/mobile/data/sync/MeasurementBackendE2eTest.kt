@@ -1,5 +1,7 @@
 package com.livesignalmap.mobile.data.sync
 
+import com.livesignalmap.mobile.data.MLabConsentStore
+
 import android.Manifest
 import android.content.Context
 import android.os.Process
@@ -219,7 +221,8 @@ class MeasurementBackendE2eTest {
             },
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
-            campusLocationChecker = app.campusLocationChecker
+            campusLocationChecker = app.campusLocationChecker,
+            mLabConsent = MLabConsentStore(readVersion = { MLabConsentStore.CURRENT_NOTICE_VERSION })
         )
         try {
             withContext(Dispatchers.Main) { model.startMeasurement(auditoriumId) }

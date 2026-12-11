@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -118,6 +119,15 @@ internal fun MeasurementScreen(
             } else {
                 viewModel.startMeasurement(auditoriumId)
             }
+        }
+    }
+
+    (speedTestState as? SpeedTestState.ConfirmMLabConsent)?.let { prompt ->
+        key(prompt) {
+            MLabConsentDialog(
+                onDismiss = { viewModel.respondToMLabConsent(prompt, null) },
+                onAccept = { viewModel.respondToMLabConsent(prompt, it) }
+            )
         }
     }
 
@@ -240,7 +250,7 @@ internal fun MeasurementControls(
                 }
             }
         }
-        is SpeedTestState.ConfirmLocal -> Unit
+        is SpeedTestState.ConfirmLocal, is SpeedTestState.ConfirmMLabConsent -> Unit
         SpeedTestState.Saving -> {
             SignalCard { SignalLoading(stringResource(R.string.measurement_saving)) }
         }
@@ -283,6 +293,15 @@ internal fun MeasurementControls(
         is SpeedTestState.Error -> {
             SignalCard {
                 SignalNotice(state.message, isError = true)
+                MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
+            }
+        }
+        is SpeedTestState.QuotaReached -> {
+            val minutes = (state.retryAfter.toMillis() + 59_999) / 60_000
+            val wait = if (minutes < 60) stringResource(R.string.measurement_quota_minutes, minutes)
+                else stringResource(R.string.measurement_quota_hours_minutes, minutes / 60, minutes % 60)
+            SignalCard {
+                SignalNotice(stringResource(R.string.measurement_quota_reached, wait))
                 MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
             }
         }
@@ -466,6 +485,7 @@ private fun localOnlyReasonText(reason: LocalOnlyReason): String = stringResourc
         LocalOnlyReason.LOCATION_ACCURACY -> R.string.measurement_location_accuracy
         LocalOnlyReason.NETWORK_METADATA -> R.string.measurement_network_metadata_missing
         LocalOnlyReason.INVALID_SPEEDS -> R.string.measurement_invalid_speeds
+        LocalOnlyReason.DEMO_MODE -> R.string.measurement_demo_local
     }
 )
 internal fun formatMeasurementValue(value: Double, locale: Locale): String =

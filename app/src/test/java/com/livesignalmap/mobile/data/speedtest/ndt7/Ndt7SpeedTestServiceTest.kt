@@ -1,5 +1,6 @@
 package com.livesignalmap.mobile.data.speedtest.ndt7
 
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.data.speedtest.ndt7.download.Ndt7DownloadClient
 import com.livesignalmap.mobile.data.speedtest.ndt7.upload.Ndt7UploadClient
 import com.livesignalmap.mobile.data.speedtest.ndt7.upload.Ndt7UploadSender
@@ -240,6 +241,8 @@ class Ndt7SpeedTestServiceTest {
     @Test
     fun downloadFailureTriggersFailover() =
         runBlocking {
+            var additionalDownloads = 0
+            val service = createService(reserveAdditionalDownload = { additionalDownloads++ })
             enqueueLocateResponse(serverCount = 2)
 
             server.enqueue(
@@ -255,6 +258,7 @@ class Ndt7SpeedTestServiceTest {
             )
 
             val result = service.measure()
+            assertEquals(1, additionalDownloads)
 
             assertEquals(
                 16.0,
@@ -275,6 +279,19 @@ class Ndt7SpeedTestServiceTest {
                 "/ndt/v7/upload?access_token=server-2"
             )
         }
+
+    @Test
+    fun exhaustedQuotaStopsFailoverBeforeOpeningAnotherDownload() = runBlocking {
+        enqueueLocateResponse(serverCount = 2)
+        server.enqueue(MockResponse().setResponseCode(503))
+        val quota = MLabMeasurementQuota(elapsedMillis = { 0L })
+        repeat(39) { quota.reserve() }
+        val service = createService(reserveAdditionalDownload = quota::reserve)
+
+        val exception = runCatching { quota.measure(service::measure) }.exceptionOrNull()
+        assertTrue(exception is MLabMeasurementQuota.Exhausted)
+        assertRequestPaths(LOCATE_PATH, downloadPath("server-1"))
+    }
 
     @Test
     fun uploadFailureRestartsMeasurementOnNextServer() =
@@ -560,6 +577,7 @@ class Ndt7SpeedTestServiceTest {
 
     @Test
     fun upload401RefreshesUrlsWithoutRepeatingDownloadOnSameMachine() = runBlocking {
+        val service = createService(reserveAdditionalDownload = { error("Unexpected extra download") })
         enqueueLocateResponse()
         enqueueDownload()
         server.enqueue(MockResponse().setResponseCode(401))
@@ -761,7 +779,8 @@ class Ndt7SpeedTestServiceTest {
 
     private fun createService(
         maxServerAttempts: Int = 3,
-        totalTimeoutMillis: Long = 15_000L
+        totalTimeoutMillis: Long = 15_000L,
+        reserveAdditionalDownload: suspend () -> Unit = {}
     ): Ndt7SpeedTestService {
 
         val locateClient = Ndt7LocateClient(
@@ -798,7 +817,8 @@ class Ndt7SpeedTestServiceTest {
             uploadClient = uploadClient,
             maxServerAttempts = maxServerAttempts,
             totalTimeoutMillis = totalTimeoutMillis,
-            now = now::get
+            now = now::get,
+            reserveAdditionalDownload = reserveAdditionalDownload
         )
     }
 

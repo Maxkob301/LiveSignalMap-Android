@@ -15,7 +15,8 @@ enum class LocalOnlyReason {
     LOCATION_STALE,
     LOCATION_ACCURACY,
     NETWORK_METADATA,
-    INVALID_SPEEDS
+    INVALID_SPEEDS,
+    DEMO_MODE
 }
 
 data class CampusLocationCheck(

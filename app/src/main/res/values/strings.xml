@@ -1,4 +1,25 @@
 <resources>
+    <string name="measurement_quota_reached">Исчерпан локальный лимит M-Lab (40 запусков за 24 часа). Следующее измерение будет доступно примерно через %1$s</string>
+    <string name="measurement_quota_minutes">%1$d мин.</string>
+    <string name="measurement_quota_hours_minutes">%1$d ч %2$d мин.</string>
+    <string name="mlab_notice_title">Измерение скорости с M-Lab</string>
+    <string name="mlab_notice_collection">LiveSignalMap использует исследовательскую платформу Measurement Lab (M-Lab). Она получает ваш публичный IP-адрес, результаты и время измерения, а также технические параметры соединения.</string>
+    <string name="mlab_notice_publication">Данные измерений, включая публичный IP-адрес, публикуются в открытом исследовательском наборе и хранятся бессрочно. Обработка может происходить за пределами России.</string>
+    <string name="mlab_notice_local">Даже при сохранении результата только на устройстве измерение выполняется через M-Lab. LiveSignalMap не передаёт M-Lab GPS-координаты, номер аудитории и BSSID.</string>
+    <string name="mlab_privacy_link">Политика конфиденциальности M-Lab</string>
+    <string name="mlab_aup_link">Условия использования M-Lab</string>
+    <string name="mlab_remember_choice">Запомнить мой выбор</string>
+    <string name="mlab_accept_and_start">Согласиться и начать измерение</string>
+    <string name="mlab_cancel">Отмена</string>
+    <string name="mlab_close">Закрыть</string>
+    <string name="mlab_view_terms">Посмотреть условия M-Lab</string>
+    <string name="mlab_revoke_consent">Отозвать согласие</string>
+    <string name="mlab_revocation_effect">После отзыва для нового измерения потребуется согласие. Уже опубликованные данные останутся в наборе M-Lab.</string>
+    <string name="mlab_no_remembered_consent">Сохранённого согласия нет.</string>
+    <string name="settings_title">Настройки</string>
+    <string name="settings_demo_mode">Демонстрационный режим</string>
+    <string name="map_demo_notice">Демо-режим. Синтетические данные</string>
+    <string name="measurement_demo_local">Замер начат в демо-режиме и сохранён только на устройстве</string>
     <string name="statistics_title">Статистика</string>
     <string name="map_period_24_hours">Последние 24 часа</string>
     <string name="map_period_7_days">Последние 7 дней</string>

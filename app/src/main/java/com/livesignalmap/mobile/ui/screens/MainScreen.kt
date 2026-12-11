@@ -6,18 +6,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,11 +35,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.work.await
 import com.livesignalmap.mobile.LiveSignalMapApplication
 import com.livesignalmap.mobile.R
+import com.livesignalmap.mobile.data.AppMode
 import com.livesignalmap.mobile.data.FloorMapLoader
 import com.livesignalmap.mobile.data.FloorPlanCatalog
 import com.livesignalmap.mobile.data.FloorPlanLoadResult
@@ -49,21 +60,25 @@ import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
+import com.livesignalmap.mobile.ui.components.SignalCard
+import com.livesignalmap.mobile.ui.theme.SignalSpacing
 import com.livesignalmap.mobile.ui.statistics.StatisticsScreen
 import com.livesignalmap.mobile.ui.statistics.StatisticsViewModel
 
 private enum class MainTab {
     MAP,
     MEASUREMENTS,
-    STATISTICS
+    STATISTICS,
+    SETTINGS
 }
 
 @Composable
 fun MainScreen() {
-    val heatmapViewModel: HeatmapViewModel = viewModel()
-
     val application = LocalContext.current.applicationContext
             as LiveSignalMapApplication
+    val heatmapViewModel: HeatmapViewModel = viewModel {
+        HeatmapViewModel(appMode = application.appMode, demoSource = application.demoHeatmapSource)
+    }
     val floorCatalog by produceState<FloorPlanLoadResult?>(null, application) {
         value = FloorMapLoader.loadCatalog(application).also { result ->
             result.errors.forEach { Log.e("FloorMapLoader", it.toString()) }
@@ -78,6 +93,9 @@ fun MainScreen() {
             networkMonitor = application.networkMonitor,
             metadataSource = application.measurementMetadataSource,
             campusLocationChecker = application.campusLocationChecker,
+            appMode = application.appMode,
+            mLabConsent = application.mLabConsent,
+            mLabQuota = application.mLabMeasurementQuota,
             enqueueMeasurementRetry = { measurement ->
                 val failure = measurement.syncFailure
                 if (failure != null && application.measurementSynchronizer.requeue(measurement.id, failure)) {
@@ -93,7 +111,8 @@ fun MainScreen() {
         heatmapViewModel,
         measurementViewModel,
         networkState,
-        planLoading = floorCatalog == null
+        planLoading = floorCatalog == null,
+        onModeSelected = application.appMode::select
     )
 }
 
@@ -103,7 +122,8 @@ internal fun MainScreen(
     heatmapViewModel: HeatmapViewModel,
     measurementViewModel: MeasurementViewModel,
     networkState: NetworkState = NetworkState.UNKNOWN,
-    planLoading: Boolean = false
+    planLoading: Boolean = false,
+    onModeSelected: ((AppMode) -> Unit)? = null
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.MAP) }
     var requestedPlanKey by rememberSaveable { mutableStateOf(FloorPlanCatalog.defaultPlan.key.navigationKey) }
@@ -121,7 +141,7 @@ internal fun MainScreen(
     }
     val heatmapState by heatmapViewModel.uiState.collectAsStateWithLifecycle()
     val regionsById = remember(plan) { plan?.regions.orEmpty().associateBy { it.id } }
-    val mappings = heatmapState.directory.mappings
+    val mappings = heatmapViewModel.realAuditoriumMappings
     val mappingsByRegion = remember(mappings) {
         mappings.associateBy { it.regionId }
     }
@@ -148,7 +168,7 @@ internal fun MainScreen(
         bottomBar = {
             Column {
                 HorizontalDivider()
-                MainNavigation(selectedTab, { selectedTab = it })
+                MainNavigation(selectedTab, onModeSelected != null, { selectedTab = it })
             }
         }
     ) { innerPadding ->
@@ -188,7 +208,9 @@ internal fun MainScreen(
                         auditorium = selectedAuditorium,
                         networkState = networkState,
                         auditoriumLabels = auditoriumLabels,
-                        directoryNotice = heatmapState.directory.noticeFor(selectedRegion?.id),
+                        directoryNotice = if (heatmapState.appMode == AppMode.MAIN) {
+                            heatmapState.directory.noticeFor(selectedRegion?.id)
+                        } else null,
                         onRetryDirectory = heatmapViewModel::loadAuditoriumDirectory,
                         onClearAuditorium = { selectedRegionId = null }
                     )
@@ -199,13 +221,18 @@ internal fun MainScreen(
                     }
                     StatisticsScreen(statistics, measurementViewModel, auditoriumLabels, openMeasurements, screenModifier)
                 }
+                MainTab.SETTINGS -> {
+                    if (onModeSelected != null) {
+                        SettingsScreen(screenModifier, heatmapState.appMode, onModeSelected, measurementViewModel)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MainNavigation(selectedTab: MainTab, onTab: (MainTab) -> Unit) {
+private fun MainNavigation(selectedTab: MainTab, showSettings: Boolean, onTab: (MainTab) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = colors.onPrimaryContainer,
@@ -215,11 +242,14 @@ private fun MainNavigation(selectedTab: MainTab, onTab: (MainTab) -> Unit) {
         unselectedTextColor = colors.onSurfaceVariant
     )
     val enlargedText = LocalDensity.current.fontScale > 1.25f
-    val destinations = listOf(
-        Triple(MainTab.MAP, Icons.Default.Map, "Карта"),
-        Triple(MainTab.MEASUREMENTS, Icons.Default.Speed, "Измерения"),
-        Triple(MainTab.STATISTICS, Icons.Default.BarChart, stringResource(R.string.statistics_title))
-    )
+    val statisticsTitle = stringResource(R.string.statistics_title)
+    val settingsTitle = stringResource(R.string.settings_title)
+    val destinations = buildList {
+        add(Triple(MainTab.MAP, Icons.Default.Map, "Карта"))
+        add(Triple(MainTab.MEASUREMENTS, Icons.Default.Speed, "Измерения"))
+        add(Triple(MainTab.STATISTICS, Icons.Default.BarChart, statisticsTitle))
+        if (showSettings) add(Triple(MainTab.SETTINGS, Icons.Default.Settings, settingsTitle))
+    }
     NavigationBar(containerColor = colors.surface) {
         for ((tab, icon, label) in destinations) {
             val item: @Composable (Modifier) -> Unit = { modifier ->
@@ -238,6 +268,47 @@ private fun MainNavigation(selectedTab: MainTab, onTab: (MainTab) -> Unit) {
                 }
             } else {
                 item(Modifier)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    modifier: Modifier,
+    mode: AppMode,
+    onModeSelected: (AppMode) -> Unit,
+    measurementViewModel: MeasurementViewModel
+) {
+    val label = stringResource(R.string.settings_demo_mode)
+    val consentRemembered by measurementViewModel.mLabConsentRemembered.collectAsStateWithLifecycle()
+    var showTerms by rememberSaveable { mutableStateOf(false) }
+    if (showTerms) MLabConsentDialog(onDismiss = { showTerms = false })
+
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(SignalSpacing.Medium),
+        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Medium),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, Modifier.weight(1f))
+            Switch(
+                checked = mode == AppMode.DEMO,
+                onCheckedChange = { onModeSelected(if (it) AppMode.DEMO else AppMode.MAIN) },
+                modifier = Modifier.semantics { contentDescription = label }
+            )
+        }
+        SignalCard {
+            TextButton(onClick = { showTerms = true }) { Text(stringResource(R.string.mlab_view_terms)) }
+            if (consentRemembered) {
+                Text(stringResource(R.string.mlab_revocation_effect))
+                TextButton(onClick = measurementViewModel::revokeMLabConsent) {
+                    Text(stringResource(R.string.mlab_revoke_consent))
+                }
+            } else {
+                Text(stringResource(R.string.mlab_no_remembered_consent))
             }
         }
     }

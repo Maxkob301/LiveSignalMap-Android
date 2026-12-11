@@ -1,6 +1,10 @@
 package com.livesignalmap.mobile.ui.measurement
 
 import androidx.lifecycle.viewModelScope
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
+import com.livesignalmap.mobile.data.MLabConsentStore
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.data.local.dao.FakeMeasurementDao
 import com.livesignalmap.mobile.data.network.FakeNetworkMonitor
 import com.livesignalmap.mobile.data.network.MeasurementMetadataObservation
@@ -20,6 +24,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -41,6 +48,7 @@ import java.util.UUID
 class MeasurementViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private val rememberedMLabConsent = MLabConsentStore(readVersion = { MLabConsentStore.CURRENT_NOTICE_VERSION })
 
     private lateinit var repository: MeasurementRepository
     private lateinit var dao: FakeMeasurementDao
@@ -69,7 +77,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
     }
 
@@ -132,7 +141,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
 
         viewModel.startMeasurement()
@@ -173,7 +183,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
 
         viewModel.startMeasurement()
@@ -205,7 +216,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
 
         viewModel.startMeasurement()
@@ -270,7 +282,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
 
         viewModel.startMeasurement()
@@ -307,7 +320,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
 
         viewModel.startMeasurement()
@@ -355,7 +369,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
 
         viewModel.startMeasurement()
@@ -1344,6 +1359,329 @@ class MeasurementViewModelTest {
         assertEquals(listOf(verified), repository.getPendingMeasurements())
     }
 
+    @Test
+    fun demoMeasurementSavesRealResultWithoutSchedulingOrEnteringPendingQueue() = runTest {
+        val mode = AppModeStore(read = { "DEMO" })
+        var enqueued = 0
+        repository = MeasurementRepository(dao) { enqueued++ }
+        metadataSource.prepare = { it.recordWifi("aa:bb:cc:dd:ee:ff", -65) }
+        val result = SpeedTestResult(84.5, 23.75, 18.0)
+        recreateViewModel(appMode = mode) { result }
+
+        assertTrue(repository.measurements.first().isEmpty())
+        viewModel.startMeasurement()
+        runCurrent()
+
+        val saved = repository.measurements.first().single()
+        val success = viewModel.speedTestState.value as SpeedTestState.Success
+        assertSame(result, success.result.speedTest)
+        assertEquals(result.downloadMbps, saved.downloadSpeed, 0.0)
+        assertEquals(result.uploadMbps, saved.uploadSpeed, 0.0)
+        assertEquals(result.latencyMs, saved.latencyMs)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, success.savedStatus)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, saved.syncStatus)
+        assertEquals(LocalOnlyReason.DEMO_MODE, saved.localOnlyReason)
+        assertTrue(saved.capturedByApp)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
+        assertEquals(0, enqueued)
+    }
+
+    @Test
+    fun changingModeDuringMeasurementUsesStartingModeAndPreservesMainQueue() = runTest {
+        val mode = AppModeStore()
+        var enqueued = 0
+        repository = MeasurementRepository(dao) { enqueued++ }
+        metadataSource.prepare = { it.recordWifi("aa:bb:cc:dd:ee:ff", -65) }
+        var result = CompletableDeferred<SpeedTestResult>()
+        recreateViewModel(appMode = mode) { result.await() }
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.Running, viewModel.speedTestState.value)
+        mode.select(AppMode.DEMO)
+        result.complete(SpeedTestResult(86.0, 25.0, 16.0))
+        runCurrent()
+        val pending = repository.getPendingMeasurements().single()
+
+        result = CompletableDeferred()
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.Running, viewModel.speedTestState.value)
+        mode.select(AppMode.MAIN)
+        result.complete(SpeedTestResult(77.0, 21.0, 22.0))
+        runCurrent()
+
+        assertEquals(listOf(pending), repository.getPendingMeasurements())
+        assertEquals(1, enqueued)
+        val demo = repository.measurements.first().single { it.id != pending.id }
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, demo.syncStatus)
+        assertEquals(LocalOnlyReason.DEMO_MODE, demo.localOnlyReason)
+    }
+
+    @Test
+    fun withoutConsentServiceAndHistoryStayUntouchedEvenAfterDeclining() = runTest {
+        var calls = 0
+        recreateViewModel(mLabConsent = MLabConsentStore()) { calls++; consentTestResult }
+        assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
+        viewModel.startMeasurement()
+        val prompt = consentPrompt()
+        runCurrent()
+        assertEquals(0, calls)
+
+        viewModel.respondToMLabConsent(prompt, null)
+        viewModel.respondToMLabConsent(prompt, true)
+        runCurrent()
+        assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
+        assertFalse(viewModel.mLabConsentRemembered.value)
+        assertEquals(0, calls)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun oneTimeConsentAllowsOneMeasurementAndAStalePromptCannotAuthorizeTheNext() = runTest {
+        var calls = 0
+        recreateViewModel(mLabConsent = MLabConsentStore()) { calls++; consentTestResult }
+        viewModel.startMeasurement()
+        val firstPrompt = consentPrompt()
+        viewModel.respondToMLabConsent(firstPrompt, false)
+        runCurrent()
+        assertEquals(1, calls)
+        assertFalse(viewModel.mLabConsentRemembered.value)
+
+        viewModel.startMeasurement()
+        val nextPrompt = consentPrompt()
+        assertNotSame(firstPrompt, nextPrompt)
+        viewModel.respondToMLabConsent(firstPrompt, true)
+        runCurrent()
+        assertSame(nextPrompt, viewModel.speedTestState.value)
+        assertEquals(1, calls)
+        assertEquals(1, repository.measurements.first().size)
+    }
+
+    @Test
+    fun rememberedConsentDoesNotAutoStartAndRevocationRequiresConsentAgain() = runTest {
+        var savedVersion: Int? = null
+        fun newStore() = MLabConsentStore({ savedVersion }, { savedVersion = it })
+        var calls = 0
+        recreateViewModel(mLabConsent = newStore()) { calls++; consentTestResult }
+        viewModel.startMeasurement()
+        viewModel.respondToMLabConsent(consentPrompt(), true)
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(MLabConsentStore.CURRENT_NOTICE_VERSION, savedVersion)
+
+        recreateViewModel(mLabConsent = newStore()) { calls++; consentTestResult }
+        runCurrent()
+        assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
+        assertEquals(1, calls)
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(2, calls)
+
+        viewModel.revokeMLabConsent()
+        assertNull(savedVersion)
+        viewModel.startMeasurement()
+        consentPrompt()
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun demoRequiresConsentAndKeepsItsLocalOnlyPolicyAfterSwitchingToMain() = runTest {
+        val mode = AppModeStore(read = { "DEMO" })
+        var calls = 0
+        recreateViewModel(appMode = mode, mLabConsent = MLabConsentStore()) { calls++; consentTestResult }
+        viewModel.startMeasurement()
+        val prompt = consentPrompt()
+        mode.select(AppMode.MAIN)
+        runCurrent()
+        assertEquals(0, calls)
+
+        viewModel.respondToMLabConsent(prompt, false)
+        runCurrent()
+        assertEquals(1, calls)
+        val saved = repository.measurements.first().single()
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, saved.syncStatus)
+        assertEquals(LocalOnlyReason.DEMO_MODE, saved.localOnlyReason)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
+    }
+
+    @Test
+    fun outsideCampusRequiresConsentBeforeConfirmingLocalSave() = runTest {
+        var calls = 0
+        checkCampusLocation = {
+            CampusLocationCheck(CampusLocationStatus.OUTSIDE, LocalOnlyReason.OUTSIDE_CAMPUS)
+        }
+        recreateViewModel(mLabConsent = MLabConsentStore()) { calls++; consentTestResult }
+        viewModel.startMeasurement()
+        val prompt = consentPrompt()
+        viewModel.confirmLocalMeasurement()
+        runCurrent()
+        assertSame(prompt, viewModel.speedTestState.value)
+        assertEquals(0, calls)
+
+        viewModel.respondToMLabConsent(prompt, false)
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.ConfirmLocal)
+        assertEquals(0, calls)
+        viewModel.confirmLocalMeasurement()
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, repository.measurements.first().single().syncStatus)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
+    }
+
+    @Test
+    fun retryAfterErrorRequiresNewOneTimeConsent() = runTest {
+        var calls = 0
+        recreateViewModel(mLabConsent = MLabConsentStore()) {
+            calls++
+            throw IllegalStateException("test failure")
+        }
+        viewModel.startMeasurement()
+        viewModel.respondToMLabConsent(consentPrompt(), false)
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.Error)
+        viewModel.startMeasurement()
+        consentPrompt()
+        runCurrent()
+        assertEquals(1, calls)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun concurrentStartsAndRepeatedConfirmationRunOnlyOneMeasurement() = runTest {
+        val result = CompletableDeferred<SpeedTestResult>()
+        var calls = 0
+        recreateViewModel(mLabConsent = MLabConsentStore()) { calls++; result.await() }
+
+        withContext(Dispatchers.Default) {
+            coroutineScope { repeat(12) { launch { viewModel.startMeasurement() } } }
+        }
+        val prompt = consentPrompt()
+        assertEquals(0, calls)
+        repeat(5) { viewModel.respondToMLabConsent(prompt, false) }
+        runCurrent()
+        assertEquals(SpeedTestState.Running, viewModel.speedTestState.value)
+        viewModel.startMeasurement()
+        result.complete(consentTestResult)
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(1, repository.measurements.first().size)
+    }
+
+    @Test
+    fun quotaIsSharedAcrossModesAndWallClockChangesDoNotReleaseIt() = runTest {
+        val mode = AppModeStore()
+        val quota = quotaWithOneSlotLeft()
+        var wallTime = Instant.parse("2026-12-11T12:00:00Z")
+        var calls = 0
+        recreateViewModel(now = { wallTime }, appMode = mode, mLabQuota = quota) {
+            calls++
+            consentTestResult
+        }
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(1, calls)
+
+        mode.select(AppMode.DEMO)
+        wallTime = wallTime.plus(Duration.ofDays(30))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        wallTime = wallTime.minus(Duration.ofDays(60))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        assertEquals(1, calls)
+        assertEquals(1, repository.measurements.first().size)
+
+        elapsedTimeMillis += Duration.ofHours(24).toMillis()
+        runCurrent()
+        assertEquals(1, calls)
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun consentDeclineVpnAndCancellationBeforeServiceLeaveTheLastSlotAvailable() = runTest {
+        val quota = quotaWithOneSlotLeft()
+        val consent = MLabConsentStore()
+        var calls = 0
+        recreateViewModel(mLabConsent = consent, mLabQuota = quota) { calls++; consentTestResult }
+        viewModel.startMeasurement()
+        viewModel.respondToMLabConsent(consentPrompt(), null)
+        runCurrent()
+
+        val normal = networkMonitor.getCurrentState()
+        networkMonitor.updateState(normal.copy(isVpnActive = true))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.Error)
+        networkMonitor.updateState(normal)
+
+        val location = CompletableDeferred<CampusLocationCheck>()
+        checkCampusLocation = { location.await() }
+        viewModel.startMeasurement()
+        viewModel.respondToMLabConsent(consentPrompt(), true)
+        runCurrent()
+        assertEquals(SpeedTestState.CheckingLocation, viewModel.speedTestState.value)
+        viewModel.cancelMeasurement()
+        runCurrent()
+        assertEquals(0, calls)
+
+        location.complete(CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE))
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(1, calls)
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.Success)
+    }
+
+    @Test
+    fun cancellationAfterEnteringServiceSpendsQuota() = runTest {
+        val quota = quotaWithOneSlotLeft()
+        var calls = 0
+        val result = CompletableDeferred<SpeedTestResult>()
+        recreateViewModel(mLabQuota = quota) { calls++; result.await() }
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(1, calls)
+        viewModel.cancelMeasurement()
+        runCurrent()
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        assertEquals(1, calls)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun serviceFailureSpendsQuota() = runTest {
+        val quota = quotaWithOneSlotLeft()
+        var calls = 0
+        recreateViewModel(mLabQuota = quota) { calls++; error("test failure") }
+        viewModel.startMeasurement()
+        runCurrent()
+        assertTrue(viewModel.speedTestState.value is SpeedTestState.Error)
+
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(SpeedTestState.QuotaReached(Duration.ofHours(24)), viewModel.speedTestState.value)
+        assertEquals(1, calls)
+    }
+
+    private suspend fun quotaWithOneSlotLeft(): MLabMeasurementQuota =
+        MLabMeasurementQuota(elapsedMillis = { elapsedTimeMillis }).also { quota ->
+            repeat(39) { quota.reserve() }
+        }
+
+    private fun consentPrompt(): SpeedTestState.ConfirmMLabConsent =
+        viewModel.speedTestState.value as SpeedTestState.ConfirmMLabConsent
+
+    private val consentTestResult = SpeedTestResult(67.0, 23.0, 17.0)
+
     private class FakeMetadataSource : MeasurementMetadataSource {
         var prepare: suspend (MeasurementMetadataObservation) -> Unit = {}
         var beforeVerification: suspend () -> Unit = {}
@@ -1373,6 +1711,9 @@ class MeasurementViewModelTest {
 
     private fun recreateViewModel(
         now: () -> Instant = { Instant.EPOCH },
+        appMode: AppModeStore = AppModeStore(),
+        mLabConsent: MLabConsentStore = rememberedMLabConsent,
+        mLabQuota: MLabMeasurementQuota = MLabMeasurementQuota(),
         performSpeedTest: suspend () -> SpeedTestResult
     ) {
         viewModel.viewModelScope.cancel()
@@ -1385,7 +1726,10 @@ class MeasurementViewModelTest {
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
             elapsedMillis = { elapsedTimeMillis },
-            now = now
+            now = now,
+            appMode = appMode,
+            mLabConsent = mLabConsent,
+            mLabQuota = mLabQuota
         )
     }
 
@@ -1414,7 +1758,8 @@ class MeasurementViewModelTest {
             networkMonitor = networkMonitor,
             metadataSource = metadataSource,
             campusLocationChecker = campusLocationChecker,
-            elapsedMillis = { elapsedTimeMillis }
+            elapsedMillis = { elapsedTimeMillis },
+            mLabConsent = rememberedMLabConsent
         )
 
         return countingService

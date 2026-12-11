@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.livesignalmap.mobile.R
+import com.livesignalmap.mobile.data.AppMode
 import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.data.model.FloorRegion
@@ -111,6 +112,9 @@ internal fun HeatmapScreen(
             } else null,
             modifier = Modifier.padding(top = SignalSpacing.Large)
         )
+        if (uiState.appMode == AppMode.DEMO) {
+            SignalNotice(stringResource(R.string.map_demo_notice))
+        }
         NetworkModeSelector(
             selectedMode = selectedNetworkMode,
             onModeSelected = { selectedNetworkMode = it }

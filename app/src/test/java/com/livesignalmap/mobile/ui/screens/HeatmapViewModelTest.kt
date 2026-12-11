@@ -1,11 +1,14 @@
 package com.livesignalmap.mobile.ui.screens
 
 import androidx.lifecycle.viewModelScope
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.MobileHeatmapDto
 import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.data.network.ApiService
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
+import com.livesignalmap.mobile.data.repository.DemoHeatmapSource
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -268,12 +271,85 @@ class HeatmapViewModelTest {
         }
     }
 
+    @Test
+    fun startsAndRefreshesInDemoWithoutCallingBackend() = runTest {
+        val api = TestApi()
+        val mode = AppModeStore(read = { "DEMO" })
+        withViewModel(api, mode) { model ->
+            runCurrent()
+            assertEquals(AppMode.DEMO, model.uiState.value.appMode)
+            assertTrue(model.uiState.value.wifi.data.orEmpty().isNotEmpty())
+            assertTrue(model.uiState.value.mobile.data.orEmpty().isNotEmpty())
+            assertTrue(model.uiState.value.directory.mappings.isNotEmpty())
+            model.selectPeriod(MeasurementPeriod.ALL_TIME)
+            runCurrent()
+            model.loadHeatmap()
+            runCurrent()
+            assertEquals(0, api.wifiQueries.size)
+            assertEquals(0, api.mobileQueries.size)
+            assertEquals(0, api.directoryCalls)
+        }
+    }
+
+    @Test
+    fun switchingWithActiveRequestsIsolatesLayersAndDirectoryAndRestoresRealCache() = runTest {
+        val api = TestApi().apply {
+            loadWifi = { listOf(wifi) }
+            loadMobile = { listOf(mobile) }
+            loadRegions = { regions }
+        }
+        val mode = AppModeStore()
+        val late = CompletableDeferred<Unit>()
+        withViewModel(api, mode) { model ->
+            try {
+                runCurrent()
+                api.loadWifi = { withContext(NonCancellable) { late.await(); emptyList() } }
+                api.loadMobile = { withContext(NonCancellable) { late.await(); emptyList() } }
+                api.loadRegions = { withContext(NonCancellable) { late.await(); emptyList() } }
+                model.loadHeatmap()
+                model.loadAuditoriumDirectory()
+                runCurrent()
+                mode.select(AppMode.DEMO)
+                runCurrent()
+                val demo = model.uiState.value
+                assertEquals(AppMode.DEMO, demo.appMode)
+                assertTrue(demo.wifi.data.orEmpty().single().auditoriumId < 0)
+                assertTrue(demo.mobile.data.orEmpty().single().auditoriumId < 0)
+                assertTrue(demo.directory.mappings.all { it.auditoriumId < 0 })
+                assertEquals(regions, model.realAuditoriumMappings)
+                model.selectPeriod(MeasurementPeriod.ALL_TIME)
+                runCurrent()
+                assertEquals(MeasurementPeriod.ALL_TIME, model.uiState.value.period)
+
+                api.loadWifi = { throw IOException() }
+                api.loadMobile = { throw IOException() }
+                api.loadRegions = { throw IOException() }
+                mode.select(AppMode.MAIN)
+                runCurrent()
+                late.complete(Unit)
+                runCurrent()
+                val main = model.uiState.value
+                assertEquals(AppMode.MAIN, main.appMode)
+                assertEquals(MeasurementPeriod.LAST_30_DAYS, main.period)
+                assertEquals(HeatmapLayerState.Failed(listOf(wifi)), main.wifi)
+                assertEquals(HeatmapLayerState.Failed(listOf(mobile)), main.mobile)
+                assertEquals(AuditoriumDirectoryState.Failed(regions), main.directory)
+            } finally {
+                late.complete(Unit)
+            }
+        }
+    }
+
     private suspend fun TestScope.withViewModel(
         api: TestApi,
+        mode: AppModeStore = AppModeStore(),
         test: suspend TestScope.(HeatmapViewModel) -> Unit
     ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val viewModel = HeatmapViewModel(HeatmapRepository(api), Clock.fixed(now, ZoneOffset.ofHours(9)))
+        val source = DemoHeatmapSource(StandardTestDispatcher(testScheduler)) {
+            "STR20-F1-185\t185\troom_001\nSTR20-F1-127\t127\troom_010"
+        }
+        val viewModel = HeatmapViewModel(HeatmapRepository(api), Clock.fixed(now, ZoneOffset.ofHours(9)), mode, source)
         try {
             test(viewModel)
         } finally {

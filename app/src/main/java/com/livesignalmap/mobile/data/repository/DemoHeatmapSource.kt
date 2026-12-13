@@ -1,9 +1,9 @@
 package com.livesignalmap.mobile.data.repository
 
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
-import com.livesignalmap.mobile.data.model.MobileHeatmapDto
-import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
+import com.livesignalmap.mobile.domain.model.MobileHeatmapAggregate
+import com.livesignalmap.mobile.domain.model.WifiHeatmapAggregate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,8 +22,8 @@ class DemoHeatmapSource(
 
     internal suspend fun load(period: MeasurementPeriod): Snapshot = withContext(io) {
         val directory = mutableListOf<AuditoriumMapRegionDto>()
-        val wifi = mutableListOf<WifiHeatmapDto>()
-        val mobile = mutableListOf<MobileHeatmapDto>()
+        val wifi = mutableListOf<WifiHeatmapAggregate>()
+        val mobile = mutableListOf<MobileHeatmapAggregate>()
         val countFactor = when (period) {
             MeasurementPeriod.LAST_24_HOURS -> 1
             MeasurementPeriod.LAST_7_DAYS -> 3
@@ -38,13 +38,43 @@ class DemoHeatmapSource(
             val hasMultipleRegions = room.regionIds.size > 1
             if (hasMultipleRegions || index % 11 != 0) {
                 val base = wifiProfiles[index % wifiProfiles.size]
-                wifi += WifiHeatmapDto(id, room.name, BUILDING, base.download + variation,
-                    base.upload + variation / 3.0, base.ping + variation, (3L + variation) * countFactor)
+                val installations = 3L + variation
+                wifi += WifiHeatmapAggregate(
+                    id, room.name, BUILDING, base.download + variation, base.upload + variation / 3.0,
+                    (base.latency + variation).takeUnless { index % 7 == 0 },
+                    (-48.0 - variation).takeUnless { index % 5 == 0 },
+                    installations * countFactor, installations
+                )
             }
             if (hasMultipleRegions || index % 13 != 0) {
                 val base = mobileProfiles[index % mobileProfiles.size]
-                mobile += MobileHeatmapDto(id, room.name, BUILDING, "Демо-оператор", base.download + variation,
-                    base.upload + variation / 4.0, base.ping + variation, (2L + variation) * countFactor)
+                // Equal-size disjoint groups, with equal measurement counts per installation.
+                // Each group's readings are constant, so a two-group median is their midpoint.
+                val installations = 3L + variation
+                val overall = MobileHeatmapAggregate(
+                    id, room.name, BUILDING, null, base.download + variation,
+                    base.upload + variation / 4.0, (base.latency + variation).takeUnless { index % 7 == 0 },
+                    installations * countFactor, installations
+                )
+                if (index % 4 == 0) {
+                    mobile += overall
+                    mobile += overall.copy(operator = "Демо-оператор А")
+                } else {
+                    mobile += overall.copy(
+                        measurementCount = overall.measurementCount * 2,
+                        installationCount = installations * 2
+                    )
+                    mobile += overall.copy(
+                        operator = "Демо-оператор А",
+                        medianDownloadSpeed = overall.medianDownloadSpeed?.minus(3.0),
+                        medianUploadSpeed = overall.medianUploadSpeed?.minus(1.0)
+                    )
+                    mobile += overall.copy(
+                        operator = "Демо-оператор Б",
+                        medianDownloadSpeed = overall.medianDownloadSpeed?.plus(3.0),
+                        medianUploadSpeed = overall.medianUploadSpeed?.plus(1.0)
+                    )
+                }
             }
         }
         Snapshot(directory, wifi, mobile)
@@ -52,12 +82,12 @@ class DemoHeatmapSource(
 
     internal data class Snapshot(
         val directory: List<AuditoriumMapRegionDto>,
-        val wifi: List<WifiHeatmapDto>,
-        val mobile: List<MobileHeatmapDto>
+        val wifi: List<WifiHeatmapAggregate>,
+        val mobile: List<MobileHeatmapAggregate>
     )
 
     private data class Room(val code: String, val name: String, val regionIds: List<String>)
-    private data class Profile(val download: Double, val upload: Double, val ping: Double)
+    private data class Profile(val download: Double, val upload: Double, val latency: Double)
 
     private companion object {
         const val BUILDING = "Стромынка, 20"

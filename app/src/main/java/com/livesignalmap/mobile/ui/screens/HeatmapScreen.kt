@@ -41,8 +41,8 @@ import com.livesignalmap.mobile.data.AppMode
 import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.data.model.FloorRegion
-import com.livesignalmap.mobile.data.model.MobileHeatmapDto
-import com.livesignalmap.mobile.data.model.WifiHeatmapDto
+import com.livesignalmap.mobile.domain.model.MobileHeatmapAggregate
+import com.livesignalmap.mobile.domain.model.WifiHeatmapAggregate
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import com.livesignalmap.mobile.ui.components.MeasurementPeriodSelector
 import com.livesignalmap.mobile.ui.components.InteractiveFloorPlan
@@ -87,8 +87,8 @@ internal fun HeatmapScreen(
     }
     val regionColors = remember(wifiData, mobileData, mapRegions, selectedNetworkMode) {
         when (selectedNetworkMode) {
-            NetworkMode.WIFI -> HeatmapColorMapper.forWifi(wifiData, mapRegions)
-            NetworkMode.MOBILE -> HeatmapColorMapper.forMobile(mobileData, mapRegions)
+            NetworkMode.WIFI -> HeatmapColorMapper.forAggregates(wifiData, mapRegions)
+            NetworkMode.MOBILE -> HeatmapColorMapper.forAggregates(mobileData, mapRegions)
         }
     }
     val displayedAuditoriumId = remember(displayedRegion?.id, mapRegions) {
@@ -98,7 +98,7 @@ internal fun HeatmapScreen(
         wifiData.firstOrNull { it.auditoriumId == displayedAuditoriumId }
     }
     val selectedMobileData = remember(displayedAuditoriumId, mobileData) {
-        mobileData.filter { it.auditoriumId == displayedAuditoriumId }
+        mobileData.firstOrNull { it.auditoriumId == displayedAuditoriumId }
     }
 
     Column(
@@ -279,10 +279,10 @@ private fun HeatmapFilters(
 private fun AuditoriumInfoPanel(
     region: FloorRegion,
     hasBinding: Boolean,
-    wifiData: WifiHeatmapDto?,
-    mobileData: List<MobileHeatmapDto>,
-    wifiState: HeatmapLayerState<WifiHeatmapDto>,
-    mobileState: HeatmapLayerState<MobileHeatmapDto>,
+    wifiData: WifiHeatmapAggregate?,
+    mobileData: MobileHeatmapAggregate?,
+    wifiState: HeatmapLayerState<WifiHeatmapAggregate>,
+    mobileState: HeatmapLayerState<MobileHeatmapAggregate>,
     onClose: () -> Unit,
     onMeasure: (() -> Unit)?,
     modifier: Modifier = Modifier
@@ -322,7 +322,10 @@ private fun AuditoriumInfoPanel(
                     NetworkStats(Icons.Default.Wifi, stringResource(R.string.measurement_wifi), columnModifier) {
                         CachedLayerNotice(wifiState)
                         if (wifiData != null && wifiData.measurementCount > 0) {
-                            MapMetrics(wifiData.avgDownloadSpeed, wifiData.avgUploadSpeed, wifiData.avgPing, wifiData.measurementCount)
+                            MapMetrics(
+                                wifiData.medianDownloadSpeed, wifiData.medianUploadSpeed,
+                                wifiData.medianLatencyMs, wifiData.measurementCount, wifiData.installationCount
+                            )
                         } else {
                             NoMapMeasurements(wifiState)
                         }
@@ -331,10 +334,14 @@ private fun AuditoriumInfoPanel(
                 val mobile: @Composable (Modifier) -> Unit = { columnModifier ->
                     NetworkStats(Icons.Default.SignalCellularAlt, stringResource(R.string.measurement_cellular), columnModifier) {
                         CachedLayerNotice(mobileState)
-                        if (mobileData.isEmpty()) NoMapMeasurements(mobileState)
-                        mobileData.forEach { measurement ->
-                            Text(measurement.operator, style = MaterialTheme.typography.labelLarge)
-                            MapMetrics(measurement.avgDownloadSpeed, measurement.avgUploadSpeed, measurement.avgPing, measurement.measurementCount)
+                        if (mobileData != null && mobileData.measurementCount > 0) {
+                            mobileData.operator?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+                            MapMetrics(
+                                mobileData.medianDownloadSpeed, mobileData.medianUploadSpeed,
+                                mobileData.medianLatencyMs, mobileData.measurementCount, mobileData.installationCount
+                            )
+                        } else {
+                            NoMapMeasurements(mobileState)
                         }
                     }
                 }
@@ -376,7 +383,7 @@ private fun NetworkStats(
 }
 
 @Composable
-private fun MapMetrics(download: Double?, upload: Double?, ping: Double?, count: Long) {
+private fun MapMetrics(download: Double?, upload: Double?, latency: Double?, count: Long, installations: Long) {
     val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
     val noData = stringResource(R.string.measurement_no_data)
     val downloadText = download?.let { stringResource(R.string.map_speed_value, formatMeasurementValue(it, locale)) }
@@ -384,8 +391,9 @@ private fun MapMetrics(download: Double?, upload: Double?, ping: Double?, count:
     Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
         Text(stringResource(R.string.map_download, downloadText ?: noData), style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(R.string.map_upload, uploadText ?: noData), style = MaterialTheme.typography.bodyMedium)
-        Text(stringResource(R.string.map_ping, formatMeasurementLatency(ping, locale)), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.map_ping, formatMeasurementLatency(latency, locale)), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.map_count, count), style = MaterialTheme.typography.labelMedium)
+        Text(stringResource(R.string.map_installations, installations), style = MaterialTheme.typography.labelMedium)
     }
 }
 

@@ -10,6 +10,9 @@ import com.livesignalmap.mobile.data.network.ApiService
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
 import com.livesignalmap.mobile.data.repository.DemoHeatmapSource
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
+import com.livesignalmap.mobile.domain.model.WifiHeatmapAggregate
+import com.livesignalmap.mobile.domain.model.MobileHeatmapAggregate
+import com.livesignalmap.mobile.data.repository.toAggregate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,8 +42,8 @@ class HeatmapViewModelTest {
         AuditoriumMapRegionDto(77L, "STR20-F1-127", "room_010")
     )
     private val now = Instant.parse("2027-01-03T08:15:12.123Z")
-    private val wifi = WifiHeatmapDto(42, "185", "STR20", 92.1234, 17.1245, null, 3)
-    private val mobile = MobileHeatmapDto(42, "185", "STR20", "Operator", 45.1234, 12.1245, null, 3)
+    private val wifi = WifiHeatmapDto(42, "185", "STR20", 92.1234, 17.1245, null, null, 3, 2)
+    private val mobile = MobileHeatmapDto(42, "185", "STR20", "Operator", 45.1234, 12.1245, null, 3, 2)
 
     @Test
     fun usesTheSameUtcBoundsForBothLayersAndEachPeriod() = runTest {
@@ -75,17 +78,17 @@ class HeatmapViewModelTest {
         }
         withViewModel(api) { model ->
             runCurrent()
-            assertEquals(HeatmapLayerState.Failed<WifiHeatmapDto>(), model.uiState.value.wifi)
-            assertEquals(HeatmapLayerState.Loading<MobileHeatmapDto>(), model.uiState.value.mobile)
+            assertEquals(HeatmapLayerState.Failed<WifiHeatmapAggregate>(), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Loading<MobileHeatmapAggregate>(), model.uiState.value.mobile)
             blocked.complete(emptyList())
             runCurrent()
-            assertEquals(HeatmapLayerState.Loaded(emptyList<MobileHeatmapDto>()), model.uiState.value.mobile)
+            assertEquals(HeatmapLayerState.Loaded(emptyList<MobileHeatmapAggregate>()), model.uiState.value.mobile)
             api.loadWifi = { listOf(wifi) }
             api.loadMobile = { throw IOException() }
             model.loadHeatmap()
             runCurrent()
-            assertEquals(HeatmapLayerState.Loaded(listOf(wifi)), model.uiState.value.wifi)
-            assertEquals(HeatmapLayerState.Failed(emptyList<MobileHeatmapDto>()), model.uiState.value.mobile)
+            assertEquals(HeatmapLayerState.Loaded(listOf(wifi.toAggregate())), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Failed(emptyList<MobileHeatmapAggregate>()), model.uiState.value.mobile)
         }
     }
 
@@ -104,21 +107,21 @@ class HeatmapViewModelTest {
             repeat(3) { model.loadHeatmap() }
             runCurrent()
             assertEquals(2, api.wifiQueries.size)
-            assertEquals(HeatmapLayerState.Loading(listOf(wifi)), model.uiState.value.wifi)
-            assertEquals(HeatmapLayerState.Failed(listOf(mobile)), model.uiState.value.mobile)
+            assertEquals(HeatmapLayerState.Loading(listOf(wifi.toAggregate())), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Failed(listOf(mobile.toAggregate())), model.uiState.value.mobile)
             refresh.completeExceptionally(IOException())
             runCurrent()
-            assertEquals(HeatmapLayerState.Failed(listOf(wifi)), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Failed(listOf(wifi.toAggregate())), model.uiState.value.wifi)
             model.selectPeriod(MeasurementPeriod.LAST_7_DAYS)
             assertNull(model.uiState.value.wifi.data)
             assertNull(model.uiState.value.mobile.data)
             runCurrent()
-            assertEquals(HeatmapLayerState.Failed<WifiHeatmapDto>(), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Failed<WifiHeatmapAggregate>(), model.uiState.value.wifi)
             model.selectPeriod(MeasurementPeriod.LAST_30_DAYS)
-            assertEquals(listOf(wifi), model.uiState.value.wifi.data)
+            assertEquals(listOf(wifi.toAggregate()), model.uiState.value.wifi.data)
             api.loadWifi = { emptyList() }
             runCurrent()
-            assertEquals(HeatmapLayerState.Loaded(emptyList<WifiHeatmapDto>()), model.uiState.value.wifi)
+            assertEquals(HeatmapLayerState.Loaded(emptyList<WifiHeatmapAggregate>()), model.uiState.value.wifi)
         }
     }
 
@@ -135,7 +138,7 @@ class HeatmapViewModelTest {
                 old.complete(emptyList())
                 runCurrent()
                 assertEquals(MeasurementPeriod.ALL_TIME, model.uiState.value.period)
-                assertEquals(HeatmapLayerState.Loaded(listOf(wifi)), model.uiState.value.wifi)
+                assertEquals(HeatmapLayerState.Loaded(listOf(wifi.toAggregate())), model.uiState.value.wifi)
             } finally {
                 old.complete(emptyList())
             }
@@ -303,6 +306,7 @@ class HeatmapViewModelTest {
         withViewModel(api, mode) { model ->
             try {
                 runCurrent()
+                model.selectOperator("Operator")
                 api.loadWifi = { withContext(NonCancellable) { late.await(); emptyList() } }
                 api.loadMobile = { withContext(NonCancellable) { late.await(); emptyList() } }
                 api.loadRegions = { withContext(NonCancellable) { late.await(); emptyList() } }
@@ -313,8 +317,10 @@ class HeatmapViewModelTest {
                 runCurrent()
                 val demo = model.uiState.value
                 assertEquals(AppMode.DEMO, demo.appMode)
+                assertNull(demo.selectedOperator)
+                model.selectOperator(demo.availableOperators.first())
                 assertTrue(demo.wifi.data.orEmpty().single().auditoriumId < 0)
-                assertTrue(demo.mobile.data.orEmpty().single().auditoriumId < 0)
+                assertTrue(demo.mobile.data.orEmpty().all { it.auditoriumId < 0 })
                 assertTrue(demo.directory.mappings.all { it.auditoriumId < 0 })
                 assertEquals(regions, model.realAuditoriumMappings)
                 model.selectPeriod(MeasurementPeriod.ALL_TIME)
@@ -330,12 +336,75 @@ class HeatmapViewModelTest {
                 runCurrent()
                 val main = model.uiState.value
                 assertEquals(AppMode.MAIN, main.appMode)
+                assertEquals("Operator", main.selectedOperator)
                 assertEquals(MeasurementPeriod.LAST_30_DAYS, main.period)
-                assertEquals(HeatmapLayerState.Failed(listOf(wifi)), main.wifi)
-                assertEquals(HeatmapLayerState.Failed(listOf(mobile)), main.mobile)
+                assertEquals(HeatmapLayerState.Failed(listOf(wifi.toAggregate())), main.wifi)
+                assertEquals(HeatmapLayerState.Failed(listOf(mobile.toAggregate())), main.mobile)
                 assertEquals(AuditoriumDirectoryState.Failed(regions), main.directory)
             } finally {
                 late.complete(Unit)
+            }
+        }
+    }
+
+    @Test
+    fun selectsOnlyKnownOperatorsLocallyAndReturnsToOverall() = runTest {
+        val overall = mobile.copy(operator = null, medianDownloadSpeed = 100.0)
+        val api = TestApi().apply {
+            loadWifi = { listOf(wifi) }
+            loadMobile = { listOf(mobile, overall, mobile.copy(operator = "Alpha"), mobile.copy(auditoriumId = 77)) }
+        }
+        withViewModel(api) { model ->
+            runCurrent()
+            assertNull(model.uiState.value.selectedOperator)
+            assertEquals(listOf("Alpha", "Operator"), model.uiState.value.availableOperators)
+            model.selectOperator("Operator")
+            assertEquals("Operator", model.uiState.value.selectedOperator)
+            model.selectOperator("operator")
+            assertEquals("Operator", model.uiState.value.selectedOperator)
+            model.selectOperator(null)
+            assertNull(model.uiState.value.selectedOperator)
+            assertEquals(listOf(wifi.toAggregate()), model.uiState.value.wifi.data)
+            runCurrent()
+            assertEquals(1, api.wifiQueries.size)
+            assertEquals(1, api.mobileQueries.size)
+        }
+    }
+
+    @Test
+    fun keepsSelectionUntilCurrentPeriodSuccessfullyLoadsWithoutThatOperator() = runTest {
+        val obsolete = CompletableDeferred<List<MobileHeatmapDto>>()
+        val api = TestApi().apply { loadMobile = { listOf(mobile) } }
+        withViewModel(api) { model ->
+            try {
+                runCurrent()
+                model.selectOperator("Operator")
+                api.loadMobile = { withContext(NonCancellable) { obsolete.await() } }
+                model.selectPeriod(MeasurementPeriod.LAST_7_DAYS)
+                runCurrent()
+                assertEquals("Operator", model.uiState.value.selectedOperator)
+
+                api.loadMobile = { throw IOException() }
+                model.selectPeriod(MeasurementPeriod.LAST_24_HOURS)
+                runCurrent()
+                assertEquals("Operator", model.uiState.value.selectedOperator)
+                assertTrue(model.uiState.value.mobile is HeatmapLayerState.Failed)
+
+                api.loadMobile = { listOf(mobile) }
+                model.loadHeatmap()
+                runCurrent()
+                obsolete.complete(emptyList())
+                runCurrent()
+                assertEquals("Operator", model.uiState.value.selectedOperator)
+                assertEquals(MeasurementPeriod.LAST_24_HOURS, model.uiState.value.period)
+
+                api.loadMobile = { listOf(mobile.copy(operator = null)) }
+                model.selectPeriod(MeasurementPeriod.ALL_TIME)
+                runCurrent()
+                assertNull(model.uiState.value.selectedOperator)
+                assertTrue(model.uiState.value.availableOperators.isEmpty())
+            } finally {
+                obsolete.complete(emptyList())
             }
         }
     }

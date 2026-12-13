@@ -209,9 +209,15 @@ class AuditoriumNavigationTest {
         waitForRequests(requests, 5)
         saveScreenshot("multifloor-light")
         tapDemoRoom(plans[0])
-        compose.onNodeWithText("Оператор А").assertIsDisplayed()
+        compose.onNodeWithText("Замеров: 4").assertIsDisplayed()
         compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
+        compose.onNodeWithText("Оператор А").assertDoesNotExist()
         saveScreenshot("multifloor-selected-room")
+        compose.runOnIdle { heatmap.selectOperator("Оператор А") }
+        compose.onNodeWithText("Оператор А").assertIsDisplayed()
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        compose.onNode(hasText("Wi-Fi") and hasClickAction()).performClick().assertIsSelected()
+        compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
         compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
 
         floor(3).performClick().assertIsSelected()
@@ -221,7 +227,11 @@ class AuditoriumNavigationTest {
         compose.onNode(hasText("Мобильная сеть") and hasClickAction()).assertIsSelected()
         saveScreenshot("multifloor-selected-floor")
         tapDemoRoom(plans[2])
-        compose.onNodeWithText("Оператор Б").assertIsDisplayed()
+        assertEquals("Оператор А", heatmap.uiState.value.selectedOperator)
+        compose.onNodeWithText("Нет данных").assertIsDisplayed()
+        compose.onNodeWithText("Замеров: 11").assertDoesNotExist()
+        compose.runOnIdle { heatmap.selectOperator(null) }
+        compose.onNodeWithText("Замеров: 11").assertIsDisplayed()
         compose.onNodeWithText("Оператор А").assertDoesNotExist()
         compose.onNodeWithText("Замеров: 9").assertIsDisplayed()
 
@@ -334,7 +344,7 @@ class AuditoriumNavigationTest {
         check(!beforePan.sameAs(afterPan)) { "The map must move while the card stays open" }
         beforePan.recycle()
         afterPan.recycle()
-        for (text in listOf("Замеров: 9", "Оператор Б", "Замеров: 6", "Оператор В", "Замеров: 5")) {
+        for (text in listOf("Замеров: 9", "Замеров: 11")) {
             compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
         }
         saveScreenshot("multifloor-dark-compact-scrolled")
@@ -349,7 +359,7 @@ class AuditoriumNavigationTest {
         waitForDirectory()
         floor(3).performClick()
         tapDemoRoom(plans[2])
-        compose.onNodeWithText("Оператор Б").assertIsDisplayed()
+        compose.onNodeWithText("Замеров: 11").assertIsDisplayed()
         saveScreenshot("multifloor-dark")
     }
 
@@ -393,8 +403,8 @@ class AuditoriumNavigationTest {
             history = listOf(sampleMeasurement().copy(id = "confirmed-history", auditoriumId = auditoriumId)))
         waitForDirectory()
         val state = heatmap.uiState.value
-        val wifi = HeatmapColorMapper.forWifi((state.wifi as HeatmapLayerState.Loaded).data, segmentBindings)
-        val mobile = HeatmapColorMapper.forMobile((state.mobile as HeatmapLayerState.Loaded).data, segmentBindings)
+        val wifi = HeatmapColorMapper.forAggregates((state.wifi as HeatmapLayerState.Loaded).data, segmentBindings)
+        val mobile = HeatmapColorMapper.forAggregates(state.forPlan(second).mobile.data.orEmpty(), segmentBindings)
         for (colors in listOf(wifi, mobile)) {
             assertEquals(segments.map { it.id }.toSet(), colors.keys)
             assertEquals(1, colors.values.distinct().size)
@@ -423,6 +433,8 @@ class AuditoriumNavigationTest {
         tapRoom(second, segments.first())
         saveScreenshot("confirmed-$theme-wifi")
         compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        compose.onNodeWithText("Synthetic").assertDoesNotExist()
+        compose.runOnIdle { heatmap.selectOperator("Synthetic") }
         compose.onNodeWithText("Synthetic").performScrollTo().assertIsDisplayed()
         saveScreenshot("confirmed-$theme-mobile")
         compose.onNodeWithText("Перейти к измерению").performClick()
@@ -586,7 +598,7 @@ class AuditoriumNavigationTest {
         selectMappedRoom(regions, auditorium)
         compose.onNodeWithText("Помещение 128").assertIsDisplayed()
         compose.onAllNodesWithText("Замеров: 3").assertCountEquals(2)
-        compose.onNodeWithText("Задержка: Нет данных").assertIsDisplayed()
+        compose.onNodeWithText("Медианная задержка: Нет данных").assertIsDisplayed()
         val mobileSelector = compose.onNode(hasText("Мобильная сеть") and hasClickAction())
         mobileSelector.performClick().assertIsSelected()
         saveScreenshot("map-$variant")
@@ -742,9 +754,9 @@ class AuditoriumNavigationTest {
         runBlocking { history.forEach { database.measurementDao().insert(it) } }
         heatmap = HeatmapViewModel(HeatmapRepository(api ?: object : ApiService {
             override suspend fun getWifiHeatmap(from: String, to: String): List<WifiHeatmapDto> =
-                if (withAggregates) listOf(WifiHeatmapDto(3L, "128", "Стромынка", 66.625, 16.04, 16.125, 3)) else emptyList()
+                if (withAggregates) listOf(WifiHeatmapDto(3L, "128", "Стромынка", 66.625, 16.04, 16.125, -55.0, 3, 2)) else emptyList()
             override suspend fun getMobileHeatmap(from: String, to: String): List<MobileHeatmapDto> =
-                if (withAggregates) listOf(MobileHeatmapDto(3L, "128", "Стромынка", "Тестовый оператор", 64.125, 13.375, null, 3)) else emptyList()
+                if (withAggregates) listOf(MobileHeatmapDto(3L, "128", "Стромынка", null, 64.125, 13.375, null, 3, 2)) else emptyList()
             override suspend fun getAuditoriumMapRegions() = mappings
         }))
         val measurementNetwork = NetworkState(1, measurementTransport, true, true, false)
@@ -837,16 +849,17 @@ class AuditoriumNavigationTest {
             val request = chain.request()
             val path = request.url.encodedPath
             requests.add(path)
-            val failed = failMobile && path == "/api/heatmap/mobile"
+            val failed = failMobile && path == "/api/v2/heatmap/mobile"
             val roomIds = if (withoutSecondBinding) listOf(1, 3) else listOf(1, 2, 3)
             val payload = when (path) {
                 "/api/auditoriums/map-regions" -> roomIds.joinToString(",", "[", "]") { floor ->
                     val id = floor * 11
                     """{"auditoriumId":$id,"roomCode":"F$floor-201","regionId":"str20-f$floor-main"}"""
                 }
-                "/api/heatmap/wifi" -> listOf(demoReading(11, 64, 7), demoReading(33, 180, 9)).joinToString(",", "[", "]")
-                "/api/heatmap/mobile" ->
-                    listOf(demoReading(11, 38, 4, "Оператор А"), demoReading(33, 107, 6, "Оператор Б"),
+                "/api/v2/heatmap/wifi" -> listOf(demoReading(11, 64, 7), demoReading(33, 180, 9)).joinToString(",", "[", "]")
+                "/api/v2/heatmap/mobile" ->
+                    listOf(demoReading(11, 38, 4), demoReading(33, 107, 11),
+                        demoReading(11, 38, 4, "Оператор А"), demoReading(33, 107, 6, "Оператор Б"),
                         demoReading(33, 54, 5, "Оператор В")).joinToString(",", "[", "]")
                 else -> error("Unexpected API request $path")
             }
@@ -861,7 +874,7 @@ class AuditoriumNavigationTest {
     private fun demoReading(id: Int, speed: Int, count: Int, operator: String? = null): String {
         val operatorField = if (operator == null) "" else ",\"operator\":\"$operator\""
         return """{"auditoriumId":$id,"auditoriumName":"201","building":"Стромынка, 20",
-            "avgDownloadSpeed":$speed,"avgUploadSpeed":32,"avgPing":17,"measurementCount":$count$operatorField}"""
+            "medianDownloadSpeed":$speed,"medianUploadSpeed":32,"medianLatencyMs":17,"measurementCount":$count,"installationCount":3$operatorField}"""
     }
 
     private fun floor(number: Int) = compose.onNodeWithContentDescription("$number этаж")

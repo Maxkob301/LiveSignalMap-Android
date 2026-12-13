@@ -32,10 +32,11 @@
     <string name="map_update_failed">Не удалось обновить измерения. Показаны последние загруженные данные.</string>
     <string name="map_empty_period">На этом этаже недостаточно данных за выбранный период</string>
     <string name="map_count">Замеров: %1$d</string>
-    <string name="map_download">↓ %1$s</string>
-    <string name="map_upload">↑ %1$s</string>
+    <string name="map_installations">Установок приложения: %1$d</string>
+    <string name="map_download">Медианная загрузка: %1$s</string>
+    <string name="map_upload">Медианная отдача: %1$s</string>
     <string name="map_speed_value">%1$s Мбит/с</string>
-    <string name="map_ping">Задержка: %1$s</string>
+    <string name="map_ping">Медианная задержка: %1$s</string>
     <string name="map_heading">Карта сети</string>
     <string name="map_building_stromynka">Стромынка, 20</string>
     <string name="map_building_floor">%1$s • %2$d этаж</string>
@@ -45,7 +46,7 @@
     <string name="map_plan_unavailable">План этажа недоступен</string>
     <string name="map_room">Помещение %1$s</string>
     <string name="map_close_room">Закрыть</string>
-    <string name="map_no_measurements">Нет измерений</string>
+    <string name="map_no_measurements">Нет данных</string>
     <string name="measurement_heading">Измерение скорости</string>
     <string name="measurement_connection">Подключение</string>
     <string name="measurement_disconnected">Нет подключения</string>

@@ -2,17 +2,21 @@
 package com.livesignalmap.mobile.ui.screens
 
 import com.livesignalmap.mobile.data.AppMode
-import com.livesignalmap.mobile.data.model.MobileHeatmapDto
-import com.livesignalmap.mobile.data.model.WifiHeatmapDto
+import com.livesignalmap.mobile.domain.model.MobileHeatmapAggregate
+import com.livesignalmap.mobile.domain.model.WifiHeatmapAggregate
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 
 data class HeatmapUiState(
     val period: MeasurementPeriod = MeasurementPeriod.LAST_30_DAYS,
-    val wifi: HeatmapLayerState<WifiHeatmapDto> = HeatmapLayerState.Loading(),
-    val mobile: HeatmapLayerState<MobileHeatmapDto> = HeatmapLayerState.Loading(),
+    val wifi: HeatmapLayerState<WifiHeatmapAggregate> = HeatmapLayerState.Loading(),
+    val mobile: HeatmapLayerState<MobileHeatmapAggregate> = HeatmapLayerState.Loading(),
     val directory: AuditoriumDirectoryState = AuditoriumDirectoryState.Loading(),
-    val appMode: AppMode = AppMode.MAIN
+    val appMode: AppMode = AppMode.MAIN,
+    val selectedOperator: String? = null
 ) {
+    val availableOperators: List<String>
+        get() = mobile.data.orEmpty().mapNotNull { it.operator }.distinct().sorted()
+
     val isLoading: Boolean
         get() = wifi is HeatmapLayerState.Loading || mobile is HeatmapLayerState.Loading
 }

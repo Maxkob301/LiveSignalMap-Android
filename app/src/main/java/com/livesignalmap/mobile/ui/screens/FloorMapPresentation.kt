@@ -3,6 +3,7 @@ package com.livesignalmap.mobile.ui.screens
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorPlanKey
+import com.livesignalmap.mobile.domain.model.MobileHeatmapAggregate
 
 internal val FloorPlanKey.navigationKey: String
     get() = "$buildingKey:$floor"
@@ -28,6 +29,7 @@ internal fun HeatmapUiState.forPlan(plan: FloorPlan?): HeatmapUiState {
         directory = floorDirectory,
         wifi = wifi.withFloorData { it.auditoriumId in auditoriumIds },
         mobile = mobile.withFloorData { it.auditoriumId in auditoriumIds }
+            .filterByOperator(selectedOperator)
     )
 }
 
@@ -37,6 +39,14 @@ private fun <T> HeatmapLayerState<T>.withFloorData(matches: (T) -> Boolean): Hea
         is HeatmapLayerState.Loading -> HeatmapLayerState.Loading(data?.filter(matches)?.takeIf { it.isNotEmpty() })
         is HeatmapLayerState.Failed -> HeatmapLayerState.Failed(data?.filter(matches)?.takeIf { it.isNotEmpty() })
     }
+
+private fun HeatmapLayerState<MobileHeatmapAggregate>.filterByOperator(
+    operator: String?
+): HeatmapLayerState<MobileHeatmapAggregate> = when (this) {
+    is HeatmapLayerState.Loaded -> copy(data = data.filter { it.operator == operator })
+    is HeatmapLayerState.Loading -> copy(data = data?.filter { it.operator == operator })
+    is HeatmapLayerState.Failed -> copy(data = data?.filter { it.operator == operator })
+}
 
 internal fun auditoriumLabels(
     plans: List<FloorPlan>,

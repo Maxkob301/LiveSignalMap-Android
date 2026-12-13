@@ -82,7 +82,8 @@
     <string name="measurement_saved">Сохранено: %1$s</string>
     <string name="measurement_save_unconfirmed">Не удалось подтвердить сохранение измерения</string>
     <string name="measurement_status_local">Только на устройстве</string>
-    <string name="measurement_status_pending">Ожидает отправки</string>
+    <string name="measurement_status_pending">Сохранено на устройстве, ожидает отправки</string>
+    <string name="measurement_sync_invalid_installation">Сервер отклонил идентификатор установки. Измерение сохранено на устройстве.</string>
     <string name="measurement_status_synced">Отправлено</string>
     <string name="measurement_status_failed">Не удалось отправить</string>
     <string name="measurement_legacy_pending">Только на устройстве · нет подтверждения происхождения или местоположения</string>

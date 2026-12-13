@@ -7,6 +7,7 @@ enum class MeasurementMappingStatus {
 
 enum class MeasurementSyncFailure(val canRetryManually: Boolean) {
     INVALID_MEASUREMENT(false),
+    INVALID_INSTALLATION_ID(false),
     ID_CONFLICT(false),
     AUDITORIUM_NOT_FOUND(false),
     AUTHORIZATION(false),

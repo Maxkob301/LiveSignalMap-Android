@@ -70,6 +70,7 @@ import com.livesignalmap.mobile.data.network.ApiService
 import com.livesignalmap.mobile.data.network.MeasurementApi
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
+import com.livesignalmap.mobile.data.sync.MeasurementServerQuota
 import com.livesignalmap.mobile.data.sync.MeasurementSender
 import com.livesignalmap.mobile.data.sync.MeasurementSynchronizer
 import com.livesignalmap.mobile.domain.model.NetworkState
@@ -450,8 +451,11 @@ class AuditoriumNavigationTest {
         assertEquals(initialRequests, requests.toList())
 
         runBlocking {
-            val synchronizer = MeasurementSynchronizer(database.measurementSyncDao(),
-                MeasurementSender(retrofit.create(MeasurementApi::class.java)))
+            val synchronizer = MeasurementSynchronizer(
+                database.measurementSyncDao(),
+                MeasurementSender(retrofit.create(MeasurementApi::class.java)) { "b3ce3150-e351-4938-8edc-a56a47195671" },
+                MeasurementServerQuota()
+            )
             synchronizer.drain()
             val sent = database.measurementDao().observeAll().first().single { it.id == saved.id }
             assertEquals(MeasurementSyncStatus.SYNCED, sent.syncStatus)

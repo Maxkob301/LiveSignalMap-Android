@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -48,7 +49,9 @@ class MeasurementSyncWorkTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
         val manager = WorkManager.getInstance(context)
         val driver = requireNotNull(WorkManagerTestInitHelper.getTestDriver(context))
-        val scheduler = MeasurementSyncWork(manager)
+        val quota = MeasurementServerQuota()
+        var now = 1_000L
+        val scheduler = MeasurementSyncWork(manager, quota) { now }
 
         try {
             withTimeout(10_000) {
@@ -70,9 +73,27 @@ class MeasurementSyncWorkTest {
                 finishSecond.complete(Unit)
                 manager.getWorkInfoByIdFlow(second.id).filterNotNull()
                     .first { it.state == WorkInfo.State.SUCCEEDED }
+
+                quota.record("86400", now, MeasurementServerQuota.Refund("row", 1, 0))
+                quota.finishRefund()
+                repeat(3) { scheduler.enqueue().await() }
+                val quotaWake = manager.getWorkInfosForUniqueWork(MeasurementSyncWork.QUOTA_WAKE).get().single()
+                assertEquals(WorkInfo.State.ENQUEUED, quotaWake.state)
+                assertTrue(started.tryReceive().isFailure)
+                assertEquals(2, manager.getWorkInfosForUniqueWork(MeasurementSyncWork.QUEUE).get().size)
+
+                now += 86_400_000
+                scheduler.enqueue().await()
+                val resumed = manager.getWorkInfosForUniqueWork(MeasurementSyncWork.QUEUE).get()
+                    .single { it.id != first.id && it.id != second.id }
+                driver.setAllConstraintsMet(resumed.id)
+                started.receive().complete(Unit)
+                manager.getWorkInfoByIdFlow(resumed.id).filterNotNull()
+                    .first { it.state == WorkInfo.State.SUCCEEDED }
             }
         } finally {
             manager.cancelUniqueWork(MeasurementSyncWork.QUEUE).await()
+            manager.cancelUniqueWork(MeasurementSyncWork.QUOTA_WAKE).await()
         }
         Unit
     }

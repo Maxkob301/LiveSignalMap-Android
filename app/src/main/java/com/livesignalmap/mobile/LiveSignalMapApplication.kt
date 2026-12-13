@@ -25,12 +25,16 @@ import com.livesignalmap.mobile.data.speedtest.ndt7.upload.Ndt7UploadClient
 import com.livesignalmap.mobile.data.network.AndroidMeasurementMetadataSource
 import com.livesignalmap.mobile.data.network.AndroidNetworkMonitor
 import com.livesignalmap.mobile.data.network.RetrofitClient
+import com.livesignalmap.mobile.data.sync.InstallationIdStore
 import com.livesignalmap.mobile.data.sync.MeasurementSender
+import com.livesignalmap.mobile.data.sync.MeasurementServerQuota
 import com.livesignalmap.mobile.data.sync.MeasurementSynchronizer
 import com.livesignalmap.mobile.data.sync.MeasurementSyncWork
+import com.livesignalmap.mobile.data.sync.SyncStateFile
 import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import kotlinx.coroutines.Dispatchers
+import java.io.File
 
 class LiveSignalMapApplication : Application() {
     private val appSettings by lazy { getSharedPreferences("app_settings", MODE_PRIVATE) }
@@ -80,11 +84,23 @@ class LiveSignalMapApplication : Application() {
     val measurementRepository: MeasurementRepository by lazy {
         MeasurementRepository(database.measurementDao()) { measurementSyncWork.enqueue() }
     }
+    private val installationId by lazy {
+        val file = SyncStateFile(File(noBackupFilesDir, "installation-id"))
+        InstallationIdStore(file::read, file::write)
+    }
+    private val measurementServerQuota by lazy {
+        val file = SyncStateFile(File(noBackupFilesDir, "measurement-server-quota"))
+        MeasurementServerQuota(file::read, file::write)
+    }
     internal val measurementSyncWork by lazy {
-        MeasurementSyncWork(WorkManager.getInstance(this))
+        MeasurementSyncWork(WorkManager.getInstance(this), measurementServerQuota)
     }
     internal val measurementSynchronizer by lazy {
-        MeasurementSynchronizer(database.measurementSyncDao(), MeasurementSender(RetrofitClient.measurementApi))
+        MeasurementSynchronizer(
+            database.measurementSyncDao(),
+            MeasurementSender(RetrofitClient.measurementApi, installationId::get),
+            measurementServerQuota
+        )
     }
 
     override fun onCreate() {

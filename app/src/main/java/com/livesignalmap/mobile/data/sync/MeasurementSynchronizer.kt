@@ -8,6 +8,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -16,49 +18,63 @@ import java.time.format.DateTimeParseException
 internal class MeasurementSynchronizer(
     private val dao: MeasurementSyncDao,
     private val sender: MeasurementSender,
+    private val quota: MeasurementServerQuota,
     private val now: () -> Long = System::currentTimeMillis
 ) {
-    suspend fun drain(): Long? {
+    private val drainLock = Mutex()
+
+    suspend fun drain(): Long? = drainLock.withLock {
+        refundQuotaAttempt()
+        quota.resumeAt(now())?.let { return@withLock it }
         var localFailure: Exception? = null
         for (row in dao.getDue(now(), BATCH_SIZE)) {
             currentCoroutineContext().ensureActive()
             try {
-                deliver(row)
+                if (deliver(row)) {
+                    val time = now()
+                    return@withLock quota.resumeAt(time) ?: time
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // Ошибка записи статуса не мешает обработать другие измерения из порции.
                 localFailure = e
             }
+            quota.resumeAt(now())?.let {
+                localFailure?.let { failure -> throw failure }
+                return@withLock it
+            }
         }
         localFailure?.let { throw it }
-        return dao.getNextAttemptAt()
+        dao.getNextAttemptAt()
     }
 
     suspend fun requeue(id: String, failure: MeasurementSyncFailure): Boolean =
         failure.canRetryManually && dao.requeue(id, failure) == 1
 
-    private suspend fun deliver(row: MeasurementEntity) {
+    private suspend fun deliver(row: MeasurementEntity): Boolean {
         if (row.syncAttempts >= MAX_ATTEMPTS) {
             dao.finish(row.id, row.syncAttempts, MeasurementSyncStatus.FAILED, null,
                 MeasurementSyncFailure.UNCONFIRMED, 0)
-            return
+            return false
         }
 
+        val installationId = sender.installationId()
         val attempt = row.syncAttempts + 1
         val startedAt = now()
         val context = currentCoroutineContext()
         var reserved = false
         var dispatched = false
+        val result: DeliveryResult
         try {
             // При гибели процесса резерв остаётся: после перезапуска неизвестно, начался ли POST.
             withContext(NonCancellable) {
                 context.ensureActive()
                 reserved = dao.claim(row.id, row.syncAttempts, startedAt, backoffAt(startedAt, attempt)) == 1
             }
-            if (!reserved) return
-            val result = try {
-                sender.send(row) {
+            if (!reserved) return false
+            result = try {
+                sender.send(row, installationId) {
                     context.ensureActive()
                     dispatched = true
                 }
@@ -74,6 +90,14 @@ internal class MeasurementSynchronizer(
                         dao.finish(row.id, attempt, MeasurementSyncStatus.SYNCED, result.mappingStatus, null, 0)
                     is DeliveryResult.Rejected ->
                         dao.finish(row.id, attempt, MeasurementSyncStatus.FAILED, null, result.failure, 0)
+                    is DeliveryResult.QuotaExceeded -> {
+                        // Persist the refund alongside the deadline so a restart can finish it.
+                        quota.record(
+                            result.retryAfter, now(),
+                            MeasurementServerQuota.Refund(row.id, attempt, row.nextSyncAttemptAt)
+                        )
+                        refundQuotaAttempt()
+                    }
                     is DeliveryResult.Retry -> {
                         val failedAt = now()
                         val nextAttempt = maxOf(
@@ -102,6 +126,13 @@ internal class MeasurementSynchronizer(
             throw e
         }
         context.ensureActive()
+        return result is DeliveryResult.QuotaExceeded
+    }
+
+    private suspend fun refundQuotaAttempt() {
+        val refund = quota.pendingRefund() ?: return
+        dao.release(refund.id, refund.attempt, refund.attempt - 1, refund.previousDue)
+        quota.finishRefund()
     }
 
     private fun backoffAt(now: Long, attempt: Int): Long =

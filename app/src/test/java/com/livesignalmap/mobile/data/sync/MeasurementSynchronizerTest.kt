@@ -9,6 +9,12 @@ import com.livesignalmap.mobile.data.model.MeasurementReceiptDto
 import com.livesignalmap.mobile.data.model.MobileMeasurementRequestDto
 import com.livesignalmap.mobile.data.model.WifiMeasurementRequestDto
 import com.livesignalmap.mobile.data.network.MeasurementApi
+import com.livesignalmap.mobile.data.network.ApiService
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7HttpClientFactory
+import com.livesignalmap.mobile.data.speedtest.ndt7.Ndt7LocateClient
 import com.livesignalmap.mobile.domain.model.CampusLocationStatus
 import com.livesignalmap.mobile.domain.model.MeasurementMappingStatus
 import com.livesignalmap.mobile.domain.model.MeasurementSyncFailure
@@ -17,6 +23,7 @@ import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,14 +36,18 @@ import com.livesignalmap.mobile.data.network.newMeasurementHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.net.InetAddress
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -44,11 +55,16 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class MeasurementSynchronizerTest {
+    @get:Rule val folder = TemporaryFolder()
+
     private val server = MockWebServer()
     private val dao = Queue()
     private val clockStart = Instant.parse("2026-01-02T03:04:05.123Z").toEpochMilli()
     private var now = clockStart
     private lateinit var sender: MeasurementSender
+    private lateinit var api: MeasurementApi
+    private lateinit var quotaFile: SyncStateFile
+    private lateinit var quota: MeasurementServerQuota
     private lateinit var sync: MeasurementSynchronizer
 
     @Before
@@ -56,12 +72,13 @@ class MeasurementSynchronizerTest {
         // После обрыва OkHttp откладывает неудачный маршрут. У тестового сервера только один адрес.
         val host = "127.0.0.1"
         server.start(InetAddress.getByName(host), 0)
-        sender = MeasurementSender(
-            Retrofit.Builder().baseUrl("http://$host:${server.port}/")
+        api = Retrofit.Builder().baseUrl("http://$host:${server.port}/")
                 .client(newMeasurementHttpClient().newBuilder().callTimeout(3, TimeUnit.SECONDS).build())
                 .addConverterFactory(GsonConverterFactory.create(GsonBuilder().serializeNulls().create()))
                 .build().create(MeasurementApi::class.java)
-        )
+        sender = MeasurementSender(api) { INSTALLATION_ID }
+        quotaFile = SyncStateFile(folder.root.resolve("quota"))
+        quota = MeasurementServerQuota(quotaFile::read, quotaFile::write)
         sync = newSynchronizer()
     }
 
@@ -264,6 +281,174 @@ class MeasurementSynchronizerTest {
         assertNull(newSynchronizer().drain())
         assertEquals(first, readRequest())
         assertEquals(SYNCED, dao[row].syncStatus)
+        assertEquals(2, dao[row].syncAttempts)
+        assertNull(sync.drain())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun publicGetAndMLabLocateHaveNoInstallationHeader() = runBlocking {
+        val publicApi = Retrofit.Builder().baseUrl(server.url("/"))
+            .addConverterFactory(GsonConverterFactory.create()).build().create(ApiService::class.java)
+        server.enqueue(response(200, "[]"))
+        publicApi.getAuditoriumMapRegions()
+        val get = requireNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        assertEquals("GET", get.method)
+        assertNull(get.getHeader("X-Installation-Id"))
+
+        server.enqueue(response(200, """{"results":[]}"""))
+        val locate = Ndt7LocateClient(Ndt7HttpClientFactory.create(), server.url("/locate"))
+        assertTrue(runCatching { locate.locateServers() }.exceptionOrNull() is IOException)
+        val request = requireNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        assertEquals("/locate", request.path)
+        assertNull(request.getHeader("X-Installation-Id"))
+    }
+
+    @Test
+    fun unavailableInstallationStorageDoesNotSendOrSpendAnAttempt() = runBlocking {
+        val row = add(1)
+        val senderWithoutId = MeasurementSender(api) { throw IOException("Storage unavailable") }
+        val unavailable = MeasurementSynchronizer(dao, senderWithoutId, quota) { now }
+
+        assertTrue(runCatching { unavailable.drain() }.exceptionOrNull() is IOException)
+        assertEquals(row, dao[row])
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun repeatedQuotaResponsesKeepTheFifthAttemptAvailableAndStopEachBatch() = runBlocking {
+        val wifi = add(1).copy(syncAttempts = 4).also { dao.rows[it.id] = it }
+        val mobile = add(2, mobile = true)
+        repeat(7) { index ->
+            server.enqueue(quotaResponse("60"))
+            val deadline = now + 60_000
+            assertEquals(deadline, sync.drain())
+            assertEquals(wifi, dao[wifi])
+            assertEquals(mobile, dao[mobile])
+            assertEquals(wifi.id, readRequest().second["clientMeasurementId"].asString)
+            now = deadline - 1
+            assertEquals(deadline, sync.drain())
+            assertEquals(index + 1, server.requestCount)
+            now++
+        }
+        server.enqueue(receipt(wifi, 200, null))
+        server.enqueue(receipt(mobile, 201, mobile.auditoriumId))
+        assertNull(sync.drain())
+        assertEquals(SYNCED, dao[wifi].syncStatus)
+        assertEquals(5, dao[wifi].syncAttempts)
+        assertEquals(SYNCED, dao[mobile].syncStatus)
+    }
+
+    @Test
+    fun restartKeepsAllTransportsPausedIncludingNewAndManuallyRequeuedRows() = runBlocking {
+        val wifi = add(1)
+        val mobile = add(2, mobile = true)
+        server.enqueue(quotaResponse("86400"))
+        val deadline = now + 86_400_000
+        assertEquals(deadline, sync.drain())
+
+        val restored = newSynchronizer(MeasurementServerQuota(quotaFile::read, quotaFile::write))
+        val newMobile = add(3, mobile = true)
+        val failed = add(4).copy(syncStatus = FAILED, syncAttempts = 5, syncFailure = MeasurementSyncFailure.NETWORK_ERROR)
+        dao.rows[failed.id] = failed
+        assertTrue(restored.requeue(failed.id, MeasurementSyncFailure.NETWORK_ERROR))
+        val mode = AppModeStore()
+        mode.select(AppMode.DEMO)
+        val demo = add(5).copy(syncStatus = LOCAL_ONLY)
+        dao.rows[demo.id] = demo
+        var mlabStarted = false
+        MLabMeasurementQuota().measure { mlabStarted = true }
+        assertTrue(mlabStarted)
+        mode.select(AppMode.MAIN)
+
+        now = deadline - 1
+        assertEquals(deadline, restored.drain())
+        assertEquals(1, server.requestCount)
+        val pending = listOf(wifi, mobile, newMobile, failed)
+        now = deadline
+        pending.forEach { row ->
+            server.enqueue(receipt(row, 201, if (row.networkType == "MOBILE") row.auditoriumId else null))
+        }
+        assertNull(restored.drain())
+        assertEquals(5, server.requestCount)
+        pending.forEach { assertEquals(SYNCED, dao[it].syncStatus) }
+        assertEquals(demo, dao[demo])
+    }
+
+    @Test
+    fun restartRefundsPersistedQuotaReceiptBeforeRetrying() = runBlocking {
+        val row = add(1).copy(syncAttempts = 4).also { dao.rows[it.id] = it }
+        assertEquals(1, dao.claim(row.id, 4, now, now + 480_000))
+        quota.record("60", now, MeasurementServerQuota.Refund(row.id, 5, row.nextSyncAttemptAt))
+        val restored = newSynchronizer(MeasurementServerQuota(quotaFile::read, quotaFile::write))
+        assertEquals(now + 60_000, restored.drain())
+        assertEquals(row, dao[row])
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun parallelDrainsObserveTheSameQuotaBeforeTheNextDispatch() = runBlocking {
+        val wifi = add(1)
+        val mobile = add(2, mobile = true)
+        val started = CompletableDeferred<Unit>()
+        val respond = CompletableDeferred<Unit>()
+        val parallelSync = synchronizerWithWifi {
+            started.complete(Unit)
+            respond.await()
+            Response.error(429, """{"code":"MEASUREMENT_QUOTA_EXCEEDED"}""".toResponseBody())
+        }
+        val first = async { parallelSync.drain() }
+        withTimeout(5_000) { started.await() }
+        val second = async { parallelSync.drain() }
+        respond.complete(Unit)
+        val deadline = now + 300_000
+        assertEquals(deadline, first.await())
+        assertEquals(deadline, second.await())
+        assertEquals(wifi, dao[wifi])
+        assertEquals(mobile, dao[mobile])
+    }
+
+    @Test
+    fun shorterQuotaResponseDoesNotReplacePersistedLongerDeadline() {
+        val row = add(1)
+        val refund = MeasurementServerQuota.Refund(row.id, 1, 0)
+        quota.record("3600", now, refund)
+        quota.finishRefund()
+        val restored = MeasurementServerQuota(quotaFile::read, quotaFile::write)
+        restored.record("1", now + 1_000, refund)
+        assertEquals(now + 3_600_000, restored.resumeAt(now))
+    }
+
+    @Test
+    fun invalidQuotaRetryAfterUsesFallbackAndHugeValueIsBounded() = runBlocking {
+        val row = add(1)
+        for ((header, millis) in listOf(
+            null to 300_000L, "bogus" to 300_000L, "-4" to 300_000L, "0" to 300_000L,
+            "999999999999999999999999999999" to 86_400_000L
+        )) {
+            server.enqueue(quotaResponse(header))
+            val deadline = now + millis
+            assertEquals(deadline, sync.drain())
+            assertEquals(row, dao[row])
+            now = deadline
+        }
+    }
+
+    @Test
+    fun rejectsInvalidInstallationAndHistoricalConflictWithoutChangingIds() = runBlocking {
+        val invalid = add(1)
+        val conflict = add(2, mobile = true)
+        server.enqueue(response(400, """{"code":"INVALID_INSTALLATION_ID"}"""))
+        server.enqueue(response(409, """{"code":"MEASUREMENT_ID_CONFLICT"}"""))
+
+        assertNull(sync.drain())
+        assertEquals(FAILED, dao[invalid].syncStatus)
+        assertEquals(FAILED, dao[conflict].syncStatus)
+        assertEquals(MeasurementSyncFailure.INVALID_INSTALLATION_ID, dao[invalid].syncFailure)
+        assertEquals(MeasurementSyncFailure.ID_CONFLICT, dao[conflict].syncFailure)
+        assertEquals(setOf(invalid.id, conflict.id), dao.rows.keys)
+        assertFalse(sync.requeue(conflict.id, MeasurementSyncFailure.ID_CONFLICT))
+        assertEquals(2, server.requestCount)
     }
 
     @Test
@@ -458,12 +643,12 @@ class MeasurementSynchronizerTest {
         post: suspend (WifiMeasurementRequestDto) -> Response<MeasurementReceiptDto>
     ): MeasurementSynchronizer {
         val api = object : MeasurementApi {
-            override suspend fun postWifi(request: WifiMeasurementRequestDto) = post(request)
+            override suspend fun postWifi(installationId: String, request: WifiMeasurementRequestDto) = post(request)
 
-            override suspend fun postMobile(request: MobileMeasurementRequestDto): Response<MeasurementReceiptDto> =
+            override suspend fun postMobile(installationId: String, request: MobileMeasurementRequestDto): Response<MeasurementReceiptDto> =
                 error("Не ожидалось мобильное измерение")
         }
-        return MeasurementSynchronizer(dao, MeasurementSender(api)) { now }
+        return MeasurementSynchronizer(dao, MeasurementSender(api) { INSTALLATION_ID }, quota) { now }
     }
 
     private fun wifiReceipt(request: WifiMeasurementRequestDto): Response<MeasurementReceiptDto> =
@@ -472,7 +657,8 @@ class MeasurementSynchronizerTest {
                 Instant.ofEpochMilli(now), null, MeasurementMappingStatus.UNMAPPED)
         )
 
-    private fun newSynchronizer() = MeasurementSynchronizer(dao, sender) { now }
+    private fun newSynchronizer(quota: MeasurementServerQuota = this.quota) =
+        MeasurementSynchronizer(dao, sender, quota) { now }
 
     private fun add(number: Int, mobile: Boolean = false): MeasurementEntity = MeasurementEntity(
         id = UUID(0, number.toLong()).toString(),
@@ -493,6 +679,9 @@ class MeasurementSynchronizerTest {
     private fun response(code: Int, body: String = """{"code":"SERVER_ERROR"}""") =
         MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
 
+    private fun quotaResponse(header: String?) = response(429, """{"code":"MEASUREMENT_QUOTA_EXCEEDED"}""")
+        .apply { if (header != null) setHeader("Retry-After", header) }
+
     private fun receipt(row: MeasurementEntity, code: Int, auditoriumId: Long?) =
         response(code, receiptJson(row, auditoriumId))
 
@@ -504,7 +693,12 @@ class MeasurementSynchronizerTest {
 
     private fun readRequest(): Pair<String?, JsonObject> {
         val request = requireNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        assertEquals(listOf(INSTALLATION_ID), request.headers.values("X-Installation-Id"))
         return request.path to JsonParser.parseString(request.body.readUtf8()).asJsonObject
+    }
+
+    private companion object {
+        const val INSTALLATION_ID = "b3ce3150-e351-4938-8edc-a56a47195671"
     }
 
     private class Queue : MeasurementSyncDao {

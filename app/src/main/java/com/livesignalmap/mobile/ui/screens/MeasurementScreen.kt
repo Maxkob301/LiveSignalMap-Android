@@ -459,6 +459,7 @@ private fun syncStatusText(status: MeasurementSyncStatus): String = stringResour
 private fun syncFailureText(failure: MeasurementSyncFailure): String = stringResource(
     when (failure) {
         MeasurementSyncFailure.INVALID_MEASUREMENT -> R.string.measurement_sync_invalid
+        MeasurementSyncFailure.INVALID_INSTALLATION_ID -> R.string.measurement_sync_invalid_installation
         MeasurementSyncFailure.ID_CONFLICT -> R.string.measurement_sync_conflict
         MeasurementSyncFailure.AUDITORIUM_NOT_FOUND -> R.string.measurement_sync_auditorium
         MeasurementSyncFailure.AUTHORIZATION -> R.string.measurement_sync_authorization

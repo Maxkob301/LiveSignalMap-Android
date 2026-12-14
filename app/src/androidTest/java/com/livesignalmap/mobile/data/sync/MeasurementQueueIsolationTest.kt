@@ -31,6 +31,7 @@ import org.junit.runner.RunWith
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.time.Instant
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -39,6 +40,7 @@ class MeasurementQueueIsolationTest {
     private lateinit var database: AppDatabase
     private lateinit var synchronizer: MeasurementSynchronizer
     private lateinit var sender: MeasurementSender
+    private lateinit var api: MeasurementApi
     private val postedIds = CopyOnWriteArrayList<String>()
 
     @Before
@@ -67,11 +69,51 @@ class MeasurementQueueIsolationTest {
                 .code(201).message("Created")
                 .body(receipt.toString().toResponseBody("application/json".toMediaType())).build()
         }.build()
-        val api = Retrofit.Builder().baseUrl("https://measurement-queue-test.invalid/")
+        api = Retrofit.Builder().baseUrl("https://measurement-queue-test.invalid/")
             .client(client).addConverterFactory(GsonConverterFactory.create())
             .build().create(MeasurementApi::class.java)
-        sender = MeasurementSender(api)
-        synchronizer = MeasurementSynchronizer(database.measurementSyncDao(), sender) { NOW }
+        sender = MeasurementSender(api) { "b3ce3150-e351-4938-8edc-a56a47195671" }
+        synchronizer = MeasurementSynchronizer(database.measurementSyncDao(), sender, MeasurementServerQuota()) { NOW }
+    }
+
+    @Test
+    fun existingV4QueueKeepsItsIdsAndAttemptsWhenInstallationIdIsFirstCreated() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "stage-42-upgrade-${UUID.randomUUID()}"
+        val file = File(context.noBackupFilesDir, "$name-id")
+        val state = SyncStateFile(file)
+        val pending = measurement().copy(syncAttempts = 2)
+        val synced = measurement().copy(syncStatus = MeasurementSyncStatus.SYNCED, syncAttempts = 1)
+        try {
+            val before = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            try {
+                before.measurementDao().insert(pending)
+                before.measurementDao().insert(synced)
+            } finally {
+                before.close()
+            }
+            assertNull(state.read())
+
+            val after = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            try {
+                val installation = InstallationIdStore(state::read, state::write)
+                val sync = MeasurementSynchronizer(
+                    after.measurementSyncDao(), MeasurementSender(api, installation::get), MeasurementServerQuota()
+                ) { NOW }
+                assertNull(sync.drain())
+                assertEquals(4, UUID.fromString(requireNotNull(state.read())).version())
+                assertEquals(listOf(pending.id), postedIds.toList())
+                val accepted = requireNotNull(after.measurementDao().getById(pending.id))
+                assertEquals(3, accepted.syncAttempts)
+                assertEquals(MeasurementSyncStatus.SYNCED, accepted.syncStatus)
+                assertEquals(synced, after.measurementDao().getById(synced.id))
+            } finally {
+                after.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+            file.delete()
+        }
     }
 
     @After
@@ -163,10 +205,10 @@ class MeasurementQueueIsolationTest {
             try {
                 val dao = reopened.measurementDao()
                 assertEquals(row.copy(syncAttempts = 1, nextSyncAttemptAt = deadline), dao.getById(row.id))
-                assertEquals(deadline, MeasurementSynchronizer(reopened.measurementSyncDao(), sender) { NOW }.drain())
+                assertEquals(deadline, MeasurementSynchronizer(reopened.measurementSyncDao(), sender, MeasurementServerQuota()) { NOW }.drain())
                 assertTrue(postedIds.isEmpty())
 
-                assertNull(MeasurementSynchronizer(reopened.measurementSyncDao(), sender) { deadline }.drain())
+                assertNull(MeasurementSynchronizer(reopened.measurementSyncDao(), sender, MeasurementServerQuota()) { deadline }.drain())
                 assertEquals(listOf(row.id), postedIds.toList())
                 assertEquals(2, dao.getById(row.id)?.syncAttempts)
                 assertEquals(MeasurementSyncStatus.SYNCED, dao.getById(row.id)?.syncStatus)

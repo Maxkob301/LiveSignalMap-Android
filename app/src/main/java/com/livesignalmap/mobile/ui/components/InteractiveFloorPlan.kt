@@ -135,7 +135,7 @@ internal fun InteractiveFloorPlan(
             val fillColor = when {
                 isSelected -> colors.primary.copy(alpha = 0.32f)
                 heatmapColor != null -> heatmapColor.copy(alpha = 0.55f)
-                else -> colors.primary.copy(alpha = 0.11f)
+                else -> Color.Gray.copy(alpha = 0.22f)
             }
 
             drawPath(

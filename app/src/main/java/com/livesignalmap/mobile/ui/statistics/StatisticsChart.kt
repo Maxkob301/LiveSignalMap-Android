@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
+import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.livesignalmap.mobile.domain.statistics.MetricPoint
@@ -57,10 +58,11 @@ internal fun StatisticsChart(
     val ticks = remember(summary.max) { chartTicks(summary.max) }
     val max = ticks.last()
     var selected by remember(series) { mutableIntStateOf(-1) }
-    val rawColor = MaterialTheme.colorScheme.primary
-    val meanColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val movingColor = MaterialTheme.colorScheme.tertiary
-    val grid = MaterialTheme.colorScheme.outlineVariant
+    val chartColors = LocalSignalColors.current.chart
+    val rawColor = chartColors.measurements
+    val meanColor = chartColors.mean
+    val movingColor = chartColors.movingAverage
+    val grid = chartColors.grid
     val background = MaterialTheme.colorScheme.surface
     val labelStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface)
     val measurer = rememberTextMeasurer()

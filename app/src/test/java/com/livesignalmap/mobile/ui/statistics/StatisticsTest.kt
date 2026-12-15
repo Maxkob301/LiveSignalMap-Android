@@ -87,6 +87,21 @@ class StatisticsTest {
     }
 
     @Test
+    fun singleAndFlatZeroSeriesSelectOnlyActualMeasurements() {
+        val single = calculate(null, 0.0, null)
+        assertEquals(listOf("1"), single.display.map { it.id })
+        assertEquals(0, nearestPoint(single.points, 99.0, 12.0))
+        assertEquals(0.0, single.summary!!.mean, 0.0)
+        assertEquals("0.00 Мбит/с", displayMetric(single.summary.mean, Locale.US, "Мбит/с"))
+        assertEquals("Нет данных", displayMetric(calculate(null).summary?.mean, Locale.US, "Мбит/с"))
+
+        val flat = calculate(0.0, null, 0.0)
+        assertEquals(listOf("0", "2"), flat.display.map { it.id })
+        assertEquals("0", flat.points[nearestPoint(flat.points, 0.9, 0.0)].id)
+        assertEquals("2", flat.points[nearestPoint(flat.points, 1.1, 0.0)].id)
+    }
+
+    @Test
     fun movingAverageUsesFiveValidPointsInOrderAndTimestampTiesUseId() {
         val series = StatisticsCalculator.calculate(listOf(
             MetricSample("b", 1, 2.0), MetricSample("a", 1, 1.0),

@@ -48,7 +48,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -1124,16 +1123,22 @@ class AuditoriumNavigationTest {
             history = listOf(sampleMeasurement()),
             dark = true,
             compact = true,
+            useSystemFontScale = compose.activity.resources.configuration.fontScale == 1.6f,
             onRetry = { retries++ }
         )
         openHistory()
         val list = compose.onNodeWithTag("statistics_list")
+        list.performScrollToNode(hasText("Для этого показателя нет результатов"))
+        compose.onNodeWithText("Для этого показателя нет результатов").assertIsDisplayed()
         val locale = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration.locales[0]
-        val longValue = formatMeasurementValue(sampleMeasurement().downloadSpeed, locale)
+        val longValue = "${formatMeasurementValue(sampleMeasurement().downloadSpeed, locale)} Мбит/с"
         list.performScrollToNode(hasText(longValue))
         compose.onNodeWithText(longValue).assertIsDisplayed()
         list.performScrollToNode(hasText("Повторить отправку"))
-        compose.onNodeWithText("Повторить отправку").performClick()
+        val retry = compose.onNodeWithText("Повторить отправку")
+        val target = retry.getUnclippedBoundsInRoot()
+        with(compose.density) { check((target.bottom - target.top).roundToPx() >= 48.dp.roundToPx()) }
+        retry.performClick()
         compose.waitUntil(5_000) { retries == 1 }
     }
 
@@ -1414,6 +1419,20 @@ class AuditoriumNavigationTest {
     fun statisticsOverviewChartDetailsAndHistoryInDarkTheme() = verifyStatistics(true)
 
     @Test
+    fun statisticsChartAndHistoryAt320DpAndLargeText() = verifyStatistics(dark = true, compact = true)
+
+    @Test
+    fun statisticsEmptyHistoryLinksToMeasurement() {
+        setScreen(emptyList())
+        compose.onNode(hasText("Статистика") and hasClickAction()).performClick()
+        compose.onNodeWithTag("statistics_list").performScrollToNode(hasText("История пока пуста"))
+        compose.onNodeWithText("История пока пуста").assertIsDisplayed()
+        compose.onNodeWithTag("statistics_chart").assertDoesNotExist()
+        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.onNodeWithText("Измерение скорости").assertIsDisplayed()
+    }
+
+    @Test
     fun activeMeasurementSurvivesNavigationAndRefreshesLocalStatistics() {
         val result = CompletableDeferred<SpeedTestResult>()
         setScreen(mappings = emptyList(), measure = { result.await() })
@@ -1429,64 +1448,95 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
         compose.onNodeWithText("Статистика").performClick()
         result.complete(SpeedTestResult(120.0, 40.0, null))
-        val summary = compose.onNodeWithText("Средняя загрузка")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Средняя загрузка").fetchSemanticsNodes().isNotEmpty() }
+        val summary = compose.onNodeWithText("Средняя скорость скачивания")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Средняя скорость скачивания").fetchSemanticsNodes().isNotEmpty() }
         summary.assertIsDisplayed()
         compose.onNode(hasText(measurementTabLabel) and hasClickAction()).performClick()
         compose.onNodeWithText("Повторить измерение").assertIsDisplayed()
     }
 
-    private fun verifyStatistics(dark: Boolean) {
-        val variant = if (dark) "dark" else "light"
+    private fun verifyStatistics(dark: Boolean, compact: Boolean = false) {
         val locale = if (dark) Locale.forLanguageTag("ru-RU") else Locale.US
         val now = System.currentTimeMillis()
         val rows = (0..5).map { i ->
             sampleMeasurement().copy(
                 id = "stats-$i", downloadSpeed = 64.125 + i * (if (i % 2 == 0) 10 else 4),
                 uploadSpeed = 24.5 + i, latencyMs = if (i % 2 == 0) 15.125 + i else null,
-                syncStatus = if (i == 5) MeasurementSyncStatus.FAILED else MeasurementSyncStatus.SYNCED,
+                syncStatus = when (i) {
+                    5 -> MeasurementSyncStatus.FAILED
+                    4 -> MeasurementSyncStatus.LOCAL_ONLY
+                    3 -> MeasurementSyncStatus.PENDING
+                    else -> MeasurementSyncStatus.SYNCED
+                },
+                syncFailure = if (i == 5 || i == 4) MeasurementSyncFailure.NETWORK_ERROR else null,
                 createdAt = now - (8 - i) * (8 - i) * 60_000
             )
         }
         setScreen(mappings = listOf(AuditoriumMapRegionDto(3L, "STR20-F1-185", "room-a")),
-            history = rows + rows.first().copy(id = "mobile", networkType = "MOBILE", latencyMs = null),
-            dark = dark, systemLocale = locale)
-        compose.onNodeWithText("Статистика").performClick()
+            history = rows + rows.first().copy(id = "mobile", networkType = "MOBILE", latencyMs = null,
+                downloadSpeed = 0.0, uploadSpeed = 0.0, createdAt = now - 2 * 86_400_000),
+            dark = dark, compact = compact, systemLocale = locale,
+            useSystemFontScale = compact && compose.activity.resources.configuration.fontScale == 1.6f)
+        compose.onNode(hasText("Статистика") and hasClickAction()).performClick()
         val list = compose.onNodeWithTag("statistics_list")
-        list.performScrollToNode(hasText("Средняя загрузка"))
-        compose.onNodeWithText("Средняя загрузка").assertIsDisplayed()
-        saveScreenshot("statistics-overview-$variant")
-        list.performScrollToIndex(5)
+        list.performScrollToNode(hasText("Средняя скорость скачивания"))
+        compose.onNodeWithText("Средняя скорость скачивания").assertIsDisplayed()
+        list.performScrollToNode(hasText("Измерений за период"))
+        compose.onNodeWithText("6").assertIsDisplayed()
+        list.performScrollToNode(hasText("Средняя задержка"))
+        compose.onNodeWithText("Средняя задержка").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("statistics_chart"))
         compose.onNodeWithTag("statistics_chart").performTouchInput { click(center) }
         list.performScrollToNode(hasTestTag("selected_chart_point"))
-        compose.onNodeWithText("Выбранная точка:", substring = true).assertIsDisplayed()
         val selected = if (dark) "84,13 Мбит/с" else "84.13 Мбит/с"
         compose.onNodeWithText("Выбранная точка: $selected", substring = true).assertIsDisplayed()
-        list.performScrollToNode(hasTestTag("moving_average_switch"))
-        compose.onNodeWithTag("moving_average_switch").performClick().assertIsOn()
-        list.performScrollToIndex(5)
-        saveScreenshot("statistics-chart-$variant")
+        list.performScrollToNode(hasTestTag("statistics_metric_selector"))
+        compose.onNode(hasText("Отдача") and hasAnyAncestor(hasTestTag("statistics_metric_selector")))
+            .performClick().assertIsSelected()
+        list.performScrollToNode(hasText("Следующая"))
+        compose.onNodeWithText("Следующая").performClick()
+        val firstUpload = formatMeasurementValue(24.5, locale)
+        list.performScrollToNode(hasText("Выбранная точка: $firstUpload Мбит/с", substring = true))
+        compose.onNodeWithText("Выбранная точка: $firstUpload Мбит/с", substring = true).assertIsDisplayed()
+        val meanUpload = formatMeasurementValue(27.0, locale)
+        list.performScrollToNode(hasText("Среднее · $meanUpload Мбит/с"))
+        compose.onNodeWithText("Среднее · $meanUpload Мбит/с").assertIsDisplayed()
         list.performScrollToNode(hasText("Расширенная статистика"))
         compose.onNodeWithText("Расширенная статистика").performClick()
-        list.performScrollToIndex(6)
+        list.performScrollToNode(hasText("Дисперсия"))
         compose.onNodeWithText("Дисперсия").assertIsDisplayed()
+        list.performScrollToNode(hasText("P90"))
         compose.onNodeWithText("P90").assertIsDisplayed()
-        saveScreenshot("statistics-details-$variant")
-        list.performScrollToNode(hasText("История"))
-        compose.onNodeWithText("История").performClick()
+        list.performScrollToNode(hasText("Свернуть расширенную статистику"))
+        compose.onNodeWithText("Свернуть расширенную статистику").performClick()
+        list.performScrollToNode(hasTestTag("statistics_history"))
+        compose.onNodeWithText("История измерений").assertIsDisplayed()
         list.performScrollToNode(hasText("Повторить отправку"))
         compose.onNodeWithText("Повторить отправку").assertIsDisplayed()
-        saveScreenshot("statistics-history-$variant")
+        val local = hasAnyAncestor(hasTestTag("statistics_history_row_stats-4"))
+        list.performScrollToNode(hasText("Только на устройстве") and local)
+        compose.onNode(hasText("Только на устройстве") and local).assertIsDisplayed()
+        compose.onNode(hasText("Повторить отправку") and local).assertDoesNotExist()
+        list.performScrollToNode(hasText("Сохранено на устройстве, ожидает отправки"))
+        compose.onNodeWithText("Сохранено на устройстве, ожидает отправки").assertIsDisplayed()
+        list.performScrollToNode(hasText("Отправлено"))
+        compose.onAllNodesWithText("Отправлено").fetchSemanticsNodes().also { check(it.isNotEmpty()) }
         list.performScrollToNode(hasText("Мобильная сеть"))
         compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        list.performScrollToNode(hasText("Выбранная точка: ${formatMeasurementValue(0.0, locale)} Мбит/с", substring = true))
+        compose.onNodeWithText("Выбранная точка: ${formatMeasurementValue(0.0, locale)} Мбит/с", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Средняя задержка").assertDoesNotExist()
+        list.performScrollToNode(hasText("Последние 30 дней"))
         compose.onNodeWithText("Последние 30 дней").performClick()
         compose.onNodeWithText("Последние 24 часа").performClick()
         compose.onNodeWithText("Последние 24 часа").assertIsDisplayed()
+        list.performScrollToNode(hasText("Нет измерений по выбранным фильтрам"))
+        compose.onNodeWithText("Нет измерений по выбранным фильтрам").assertIsDisplayed()
     }
 
     private fun openHistory() {
-        compose.onNodeWithText("Статистика").performClick()
-        compose.onNodeWithText("История").performClick()
+        compose.onNode(hasText("Статистика") and hasClickAction()).performClick()
+        compose.onNodeWithTag("statistics_list").performScrollToNode(hasTestTag("statistics_history"))
     }
 
     private fun selectMappedRoom(regions: List<FloorRegion>, region: FloorRegion) {

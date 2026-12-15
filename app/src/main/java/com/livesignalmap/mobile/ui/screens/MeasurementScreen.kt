@@ -453,6 +453,7 @@ private fun MeasurementProgress(message: Int, onCancel: (() -> Unit)? = null) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MeasurementHistoryRow(
     measurement: MeasurementEntity,
@@ -461,57 +462,75 @@ internal fun MeasurementHistoryRow(
     auditoriumLabel: String?,
     onRetry: () -> Unit
 ) {
-    SignalCard {
-        val transport = when (measurement.networkType) {
-            "WIFI" -> stringResource(R.string.measurement_wifi)
-            "MOBILE", "CELLULAR" -> stringResource(R.string.measurement_cellular)
-            else -> measurement.networkType
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
-            Text(transport, style = MaterialTheme.typography.titleMedium)
-            Text(
-                formatter.format(Instant.ofEpochMilli(measurement.createdAt)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(Modifier.fillMaxWidth().testTag("statistics_history_row_${measurement.id}"),
+        shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(SignalSpacing.Medium), verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+            val transport = when (measurement.networkType) {
+                "WIFI" -> stringResource(R.string.measurement_wifi)
+                "MOBILE", "CELLULAR" -> stringResource(R.string.measurement_cellular)
+                else -> measurement.networkType
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Medium),
+                verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+                Text(
+                    formatter.format(Instant.ofEpochMilli(measurement.createdAt)),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(transport, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            measurement.auditoriumId?.let {
+                Text(stringResource(R.string.measurement_auditorium, auditoriumLabel ?: it.toString()),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            val speedUnit = stringResource(R.string.measurement_mbps)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Large),
+                verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+                HistoryMetric(R.string.measurement_download_label, measurement.downloadSpeed, speedUnit, locale)
+                HistoryMetric(R.string.measurement_upload_label, measurement.uploadSpeed, speedUnit, locale)
+                measurement.latencyMs?.takeIf(Double::isFinite)?.let { latency ->
+                    HistoryMetric(R.string.measurement_latency_label, latency, stringResource(R.string.measurement_ms), locale)
+                }
+            }
+            val eligiblePending = measurement.capturedByApp &&
+                measurement.campusLocationStatus == CampusLocationStatus.INSIDE
+            val status = if (!eligiblePending && measurement.syncStatus == MeasurementSyncStatus.PENDING) {
+                stringResource(R.string.measurement_legacy_pending)
+            } else {
+                syncStatusText(measurement.syncStatus)
+            }
+            MeasurementStatus(
+                if (!eligiblePending && measurement.syncStatus == MeasurementSyncStatus.PENDING)
+                    MeasurementSyncStatus.LOCAL_ONLY else measurement.syncStatus,
+                status
             )
-        }
-        MeasurementMetrics(
-            measurement.downloadSpeed,
-            measurement.uploadSpeed,
-            measurement.latencyMs,
-            locale
-        )
-        measurement.auditoriumId?.let {
-            Text(stringResource(R.string.measurement_auditorium, auditoriumLabel ?: it.toString()))
-        }
-        val eligiblePending = measurement.capturedByApp &&
-            measurement.campusLocationStatus == CampusLocationStatus.INSIDE
-        val status = if (!eligiblePending && measurement.syncStatus == MeasurementSyncStatus.PENDING) {
-            stringResource(R.string.measurement_legacy_pending)
-        } else {
-            syncStatusText(measurement.syncStatus)
-        }
-        MeasurementStatus(
-            if (!eligiblePending && measurement.syncStatus == MeasurementSyncStatus.PENDING)
-                MeasurementSyncStatus.LOCAL_ONLY else measurement.syncStatus,
-            status
-        )
-        measurement.localOnlyReason?.let { Text(localOnlyReasonText(it)) }
-        if (measurement.syncStatus == MeasurementSyncStatus.SYNCED &&
-            measurement.serverMappingStatus == MeasurementMappingStatus.UNMAPPED
-        ) {
-            Text(stringResource(R.string.measurement_sent_unmapped))
-        }
-        if (measurement.syncStatus == MeasurementSyncStatus.FAILED) {
-            measurement.syncFailure?.let { failure ->
-                Text(syncFailureText(failure))
-                if (eligiblePending && failure.canRetryManually) {
-                    TextButton(onClick = onRetry) {
-                        Text(stringResource(R.string.measurement_retry_upload))
+            measurement.localOnlyReason?.let { Text(localOnlyReasonText(it)) }
+            if (measurement.syncStatus == MeasurementSyncStatus.SYNCED &&
+                measurement.serverMappingStatus == MeasurementMappingStatus.UNMAPPED
+            ) {
+                Text(stringResource(R.string.measurement_sent_unmapped))
+            }
+            if (measurement.syncStatus == MeasurementSyncStatus.FAILED) {
+                measurement.syncFailure?.let { failure ->
+                    Text(syncFailureText(failure), style = MaterialTheme.typography.bodySmall)
+                    if (eligiblePending && failure.canRetryManually) {
+                        TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget)) {
+                            Text(stringResource(R.string.measurement_retry_upload))
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HistoryMetric(label: Int, value: Double, unit: String, locale: Locale) {
+    Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            if (value.isFinite()) "${formatMeasurementValue(value, locale)} $unit" else stringResource(R.string.measurement_no_data),
+            style = MaterialTheme.typography.titleMedium
+        )
     }
 }
 

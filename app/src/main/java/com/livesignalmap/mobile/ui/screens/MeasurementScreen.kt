@@ -2,13 +2,19 @@
 package com.livesignalmap.mobile.ui.screens
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,14 +23,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.SignalCellularAlt
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,26 +49,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livesignalmap.mobile.R
+import com.livesignalmap.mobile.data.AppMode
 import com.livesignalmap.mobile.data.local.entity.MeasurementEntity
 import com.livesignalmap.mobile.domain.model.MeasurementMappingStatus
+import com.livesignalmap.mobile.domain.model.MeasurementNetworkValidationResult
 import com.livesignalmap.mobile.domain.model.MeasurementSyncFailure
 import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import com.livesignalmap.mobile.domain.model.CampusLocationStatus
 import com.livesignalmap.mobile.domain.model.LocalOnlyReason
 import com.livesignalmap.mobile.domain.model.NetworkTransport
 import com.livesignalmap.mobile.domain.model.NetworkState
+import com.livesignalmap.mobile.domain.validation.MeasurementNetworkValidator
 import com.livesignalmap.mobile.ui.components.ScreenHeading
+import com.livesignalmap.mobile.ui.components.NetworkModeSelector
 import com.livesignalmap.mobile.ui.components.SignalCard
-import com.livesignalmap.mobile.ui.components.SignalLoading
 import com.livesignalmap.mobile.ui.components.SignalNotice
 import com.livesignalmap.mobile.ui.components.SignalNoticeTone
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.measurement.SpeedTestState
+import com.livesignalmap.mobile.ui.model.NetworkMode
 import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
 import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
@@ -75,10 +91,13 @@ internal fun MeasurementScreen(
     modifier: Modifier = Modifier,
     auditorium: AuditoriumSelection?,
     networkState: NetworkState,
+    appMode: AppMode,
     auditoriumLabels: Map<Long, String>,
     directoryNotice: AuditoriumDirectoryNotice?,
     onRetryDirectory: () -> Unit,
-    onClearAuditorium: () -> Unit
+    onClearAuditorium: () -> Unit,
+    onChooseAuditorium: () -> Unit,
+    onOpenStatistics: () -> Unit
 ) {
     val speedTestState by viewModel.speedTestState
         .collectAsStateWithLifecycle()
@@ -88,6 +107,7 @@ internal fun MeasurementScreen(
     val context = LocalContext.current
     var locationRequested by rememberSaveable { mutableStateOf(false) }
     var waitingForPermission by rememberSaveable { mutableStateOf(false) }
+    var showTerms by rememberSaveable { mutableStateOf(false) }
     var pendingAuditoriumId by rememberSaveable { mutableStateOf<Long?>(null) }
     val locationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -132,6 +152,10 @@ internal fun MeasurementScreen(
         }
     }
 
+    if (showTerms && speedTestState !is SpeedTestState.ConfirmMLabConsent) {
+        MLabConsentDialog(onDismiss = { showTerms = false })
+    }
+
     (speedTestState as? SpeedTestState.ConfirmLocal)?.let { pending ->
         val outside = pending.check.status == CampusLocationStatus.OUTSIDE
         AlertDialog(
@@ -142,90 +166,138 @@ internal fun MeasurementScreen(
                 ))
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
+                ) {
                     if (!outside) pending.check.reason?.let { Text(localOnlyReasonText(it)) }
                     Text(stringResource(R.string.measurement_local_dialog_message))
                 }
             },
             confirmButton = {
-                TextButton(onClick = viewModel::confirmLocalMeasurement) {
+                TextButton(onClick = viewModel::confirmLocalMeasurement, modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget)) {
                     Text(stringResource(R.string.measurement_continue))
                 }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::cancelMeasurement) {
+                TextButton(onClick = viewModel::cancelMeasurement, modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget)) {
                     Text(stringResource(R.string.measurement_cancel_confirmation))
                 }
             }
         )
     }
 
+    val state = speedTestState
+    val waiting = waitingForPermission || state == SpeedTestState.CheckingLocation ||
+        state == SpeedTestState.Running || state == SpeedTestState.Saving ||
+        state is SpeedTestState.ConfirmLocal || state is SpeedTestState.ConfirmMLabConsent
+    val selectNetwork: () -> Unit = {
+        try {
+            val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+                else Settings.ACTION_WIRELESS_SETTINGS
+            context.startActivity(Intent(action))
+        } catch (_: ActivityNotFoundException) {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier.widthIn(max = SignalSpacing.ContentWidth).fillMaxSize(),
-            contentPadding = PaddingValues(SignalSpacing.Large),
+        Column(
+            modifier = Modifier.widthIn(max = SignalSpacing.ContentWidth).fillMaxSize()
+                .testTag("measurement_screen").verticalScroll(rememberScrollState()).padding(SignalSpacing.Large),
             verticalArrangement = Arrangement.spacedBy(SignalSpacing.Large)
         ) {
-            item {
-                ScreenHeading(stringResource(R.string.measurement_heading))
+            ScreenHeading(stringResource(R.string.measurement_heading))
+            if (appMode == AppMode.DEMO) {
+                SignalNotice(stringResource(R.string.measurement_demo_notice), tone = SignalNoticeTone.INFO)
             }
-            item {
-                SignalCard {
-                    MeasurementConnection(networkState.transport)
-                    HorizontalDivider()
-                    val label = auditorium?.label ?: stringResource(R.string.measurement_unnamed_room)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
-                    ) {
-                        Icon(
-                            Icons.Default.LocationOn, contentDescription = null,
-                            modifier = Modifier.size(SignalSpacing.Icon),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            if (auditorium == null) stringResource(R.string.measurement_without_auditorium)
-                            else stringResource(R.string.measurement_selected_auditorium, label),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+            if (networkState.isVpnActive && state !is SpeedTestState.Error) {
+                SignalNotice(stringResource(R.string.measurement_vpn_notice), tone = SignalNoticeTone.WARNING)
+            }
+            if (!waiting && state !is SpeedTestState.Success) {
+                MeasurementConnection(networkState.transport, selectNetwork)
+            }
+            if (state !is SpeedTestState.Success) {
+                MeasurementAuditorium(auditorium, directoryNotice, !waitingForPermission,
+                    onChooseAuditorium, onClearAuditorium, onRetryDirectory)
+            }
+            MeasurementControls(state, locale, auditoriumLabels, !waitingForPermission,
+                startMeasurement, viewModel::cancelMeasurement, onOpenStatistics,
+                networkReady = MeasurementNetworkValidator.validate(networkState) == MeasurementNetworkValidationResult.ALLOWED)
+            if (state is SpeedTestState.Success) {
+                MeasurementConnection(networkState.transport, selectNetwork)
+                MeasurementAuditorium(auditorium, directoryNotice, !waitingForPermission,
+                    onChooseAuditorium, onClearAuditorium, onRetryDirectory)
+            }
+            if (!waiting && state !is SpeedTestState.Success) {
+                Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+                    Text(stringResource(R.string.measurement_mlab_summary), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { showTerms = true }, modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget)) {
+                        Text(stringResource(R.string.mlab_view_terms))
                     }
-                    if (auditorium != null) {
-                        TextButton(onClick = onClearAuditorium, enabled = !waitingForPermission) {
-                            Text(stringResource(R.string.measurement_clear_auditorium))
-                        }
-                    }
-                    directoryNotice?.let { AuditoriumDirectoryMessage(it, onRetryDirectory) }
                 }
-            }
-            item {
-                MeasurementControls(speedTestState, locale, auditoriumLabels, !waitingForPermission,
-                    startMeasurement, viewModel::cancelMeasurement)
             }
         }
     }
 }
 
 @Composable
-private fun MeasurementConnection(transport: NetworkTransport) {
-    val label = when (transport) {
-        NetworkTransport.WIFI -> R.string.measurement_wifi
-        NetworkTransport.CELLULAR -> R.string.measurement_cellular
-        NetworkTransport.NONE -> R.string.measurement_disconnected
-        else -> R.string.measurement_no_data
+private fun MeasurementConnection(transport: NetworkTransport, onOpenNetworkSettings: () -> Unit) {
+    val currentMode = when (transport) {
+        NetworkTransport.WIFI -> NetworkMode.WIFI
+        NetworkTransport.CELLULAR -> NetworkMode.MOBILE
+        else -> null
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)) {
-        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
-            Icon(
-                if (transport == NetworkTransport.WIFI) Icons.Default.Wifi else Icons.Default.SignalCellularAlt,
-                contentDescription = null,
-                modifier = Modifier.padding(SignalSpacing.Medium).size(SignalSpacing.Icon)
+    Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+        Text(stringResource(R.string.measurement_connection), style = MaterialTheme.typography.labelLarge)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            NetworkModeSelector(
+                selectedMode = currentMode,
+                onModeSelected = { if (it != currentMode) onOpenNetworkSettings() },
+                modifier = Modifier.testTag("measurement_network_selector"),
+                mobileWeight = if (maxWidth < 300.dp || LocalDensity.current.fontScale > 1.3f) 1.55f else 1f
             )
         }
-        Column {
-            Text(stringResource(R.string.measurement_connection), style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
+        val note = when (transport) {
+            NetworkTransport.NONE -> R.string.measurement_disconnected
+            NetworkTransport.WIFI, NetworkTransport.CELLULAR -> R.string.measurement_change_network
+            else -> R.string.measurement_no_supported_network
         }
+        Text(stringResource(note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MeasurementAuditorium(
+    auditorium: AuditoriumSelection?,
+    directoryNotice: AuditoriumDirectoryNotice?,
+    enabled: Boolean,
+    onChoose: () -> Unit,
+    onClear: () -> Unit,
+    onRetry: () -> Unit
+) {
+    SignalCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+            Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (auditorium == null) stringResource(R.string.measurement_without_auditorium)
+                else stringResource(R.string.measurement_selected_auditorium,
+                    auditorium.label ?: stringResource(R.string.measurement_unnamed_room)),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+            TextButton(onClick = onChoose, enabled = enabled, modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget)) {
+                Text(stringResource(R.string.measurement_choose_auditorium))
+            }
+            if (auditorium != null) {
+                TextButton(onClick = onClear, enabled = enabled, modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget)) {
+                    Text(stringResource(R.string.measurement_clear_auditorium))
+                }
+            }
+        }
+        directoryNotice?.let { AuditoriumDirectoryMessage(it, onRetry) }
     }
 }
 
@@ -236,25 +308,48 @@ internal fun MeasurementControls(
     auditoriumLabels: Map<Long, String>,
     canStart: Boolean,
     onStart: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onOpenStatistics: (() -> Unit)? = null,
+    networkReady: Boolean = true
 ) {
+    if (!canStart) {
+        MeasurementProgress(R.string.measurement_requesting_permission)
+        return
+    }
     when (state) {
         SpeedTestState.Idle -> {
-            MeasurementAction(stringResource(R.string.measurement_start), canStart, onStart)
-        }
-        SpeedTestState.CheckingLocation, SpeedTestState.Running -> {
             SignalCard {
-                SignalLoading(stringResource(if (state == SpeedTestState.CheckingLocation)
-                    R.string.measurement_checking_location else R.string.measurement_running))
-                OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.measurement_cancel_confirmation))
+                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val compact = maxWidth < 280.dp || LocalDensity.current.fontScale > 1.3f
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
+                    ) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                            Icon(
+                                Icons.Default.Speed, contentDescription = null,
+                                modifier = Modifier.padding(if (compact) SignalSpacing.Large else SignalSpacing.ExtraLarge)
+                                    .size(if (compact) 40.dp else SignalSpacing.TouchTarget),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        if (networkReady) {
+                            Text(stringResource(R.string.measurement_ready), style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center)
+                        }
+                    }
                 }
+                MeasurementAction(stringResource(R.string.measurement_start), onStart)
             }
         }
-        is SpeedTestState.ConfirmLocal, is SpeedTestState.ConfirmMLabConsent -> Unit
-        SpeedTestState.Saving -> {
-            SignalCard { SignalLoading(stringResource(R.string.measurement_saving)) }
+        SpeedTestState.CheckingLocation, SpeedTestState.Running -> {
+            MeasurementProgress(
+                if (state == SpeedTestState.CheckingLocation) R.string.measurement_checking_location else R.string.measurement_running,
+                onCancel
+            )
         }
+        is SpeedTestState.ConfirmLocal, is SpeedTestState.ConfirmMLabConsent -> MeasurementProgress(R.string.measurement_preparing)
+        SpeedTestState.Saving -> MeasurementProgress(R.string.measurement_saving)
         is SpeedTestState.Success -> {
             SignalCard {
                 val measurement = state.result
@@ -266,35 +361,62 @@ internal fun MeasurementControls(
                     else -> noData
                 }
 
+                Text(stringResource(R.string.measurement_result_title), style = MaterialTheme.typography.titleLarge)
                 MeasurementMetrics(
                     measurement.speedTest.downloadMbps,
                     measurement.speedTest.uploadMbps,
                     measurement.speedTest.latencyMs,
-                    locale
+                    locale,
+                    emphasizeDownload = true
                 )
-                Text(stringResource(R.string.measurement_network, transport))
-                Text(stringResource(R.string.measurement_bssid, metadata.bssid ?: noData))
-                val rssi = metadata.rssi?.let { stringResource(R.string.measurement_dbm, it) }
-                Text(stringResource(R.string.measurement_rssi, rssi ?: noData))
-                Text(stringResource(R.string.measurement_operator, metadata.operator ?: noData))
-                val auditoriumLabel = measurement.auditoriumId?.let { auditoriumLabels[it] ?: it.toString() }
-                Text(stringResource(R.string.measurement_auditorium, auditoriumLabel ?: noData))
-                Text(stringResource(R.string.measurement_started_at, measurement.startedAt.toString()))
+                Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+                    Text(stringResource(R.string.measurement_network, transport), style = MaterialTheme.typography.bodyMedium)
+                    val auditoriumLabel = measurement.auditoriumId?.let { auditoriumLabels[it] ?: it.toString() }
+                    Text(
+                        if (auditoriumLabel == null) stringResource(R.string.measurement_without_auditorium)
+                        else stringResource(R.string.measurement_auditorium, auditoriumLabel),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
 
                 val savedStatus = state.savedStatus
                 if (savedStatus == null) {
                     SignalNotice(stringResource(R.string.measurement_save_unconfirmed), tone = SignalNoticeTone.ERROR)
                 } else {
-                    MeasurementStatus(savedStatus, stringResource(R.string.measurement_saved, syncStatusText(savedStatus)))
+                    Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+                        Text(stringResource(R.string.measurement_saved_on_device), style = MaterialTheme.typography.bodyMedium)
+                        MeasurementStatus(savedStatus, if (savedStatus == MeasurementSyncStatus.PENDING)
+                            stringResource(R.string.measurement_awaiting_upload) else syncStatusText(savedStatus))
+                    }
                 }
                 state.localOnlyReason?.let { Text(localOnlyReasonText(it)) }
-                MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
+                Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+                    MeasurementAction(stringResource(R.string.measurement_again), onStart)
+                    onOpenStatistics?.let { open ->
+                        OutlinedButton(onClick = open, modifier = Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget)) {
+                            Text(stringResource(R.string.measurement_open_statistics))
+                        }
+                    }
+                }
+                key(measurement.startedAt) {
+                    var showDetails by rememberSaveable { mutableStateOf(false) }
+                    TextButton(onClick = { showDetails = !showDetails }, modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget)) {
+                        Text(stringResource(if (showDetails) R.string.measurement_hide_details else R.string.measurement_show_details))
+                    }
+                    if (showDetails) {
+                        Text(stringResource(R.string.measurement_bssid, metadata.bssid ?: noData))
+                        val rssi = metadata.rssi?.let { stringResource(R.string.measurement_dbm, it) }
+                        Text(stringResource(R.string.measurement_rssi, rssi ?: noData))
+                        Text(stringResource(R.string.measurement_operator, metadata.operator ?: noData))
+                        Text(stringResource(R.string.measurement_started_at, measurement.startedAt.toString()))
+                    }
+                }
             }
         }
         is SpeedTestState.Error -> {
             SignalCard {
                 SignalNotice(state.message, tone = SignalNoticeTone.ERROR)
-                MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
+                MeasurementAction(stringResource(R.string.measurement_again), onStart)
             }
         }
         is SpeedTestState.QuotaReached -> {
@@ -303,7 +425,29 @@ internal fun MeasurementControls(
                 else stringResource(R.string.measurement_quota_hours_minutes, minutes / 60, minutes % 60)
             SignalCard {
                 SignalNotice(stringResource(R.string.measurement_quota_reached, wait), tone = SignalNoticeTone.WARNING)
-                MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
+                MeasurementAction(stringResource(R.string.measurement_again), onStart)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MeasurementProgress(message: Int, onCancel: (() -> Unit)? = null) {
+    SignalCard {
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
+        ) {
+            CircularProgressIndicator(Modifier.size(72.dp).testTag("measurement_progress"))
+            Text(
+                stringResource(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center
+            )
+        }
+        onCancel?.let { cancel ->
+            OutlinedButton(onClick = cancel, modifier = Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget)) {
+                Text(stringResource(R.string.measurement_cancel_confirmation))
             }
         }
     }
@@ -372,29 +516,44 @@ internal fun MeasurementHistoryRow(
 }
 
 @Composable
-private fun MeasurementAction(text: String, enabled: Boolean, onClick: () -> Unit) {
+private fun MeasurementAction(text: String, onClick: () -> Unit) {
     Button(
-        onClick = onClick, enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget)
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = SignalSpacing.Large, vertical = SignalSpacing.Medium),
+        modifier = Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget + SignalSpacing.Tiny)
     ) { Text(text) }
 }
 
 @Composable
-internal fun MeasurementMetrics(download: Double, upload: Double, latency: Double?, locale: Locale) {
+internal fun MeasurementMetrics(
+    download: Double, upload: Double, latency: Double?, locale: Locale, emphasizeDownload: Boolean = false
+) {
     fun formatted(value: Double?) = value?.takeIf(Double::isFinite)?.let { formatMeasurementValue(it, locale) }
     val metrics = listOf(
-        Metric(stringResource(R.string.measurement_download_label), formatted(download), stringResource(R.string.measurement_mbps)),
-        Metric(stringResource(R.string.measurement_upload_label), formatted(upload), stringResource(R.string.measurement_mbps)),
+        Metric(stringResource(if (emphasizeDownload) R.string.map_card_download else R.string.measurement_download_label), formatted(download), stringResource(R.string.measurement_mbps)),
+        Metric(stringResource(if (emphasizeDownload) R.string.map_card_upload else R.string.measurement_upload_label), formatted(upload), stringResource(R.string.measurement_mbps)),
         Metric(stringResource(R.string.measurement_latency_label), formatted(latency), stringResource(R.string.measurement_ms))
     )
+    val secondary = if (emphasizeDownload) metrics.drop(1) else metrics
+    if (emphasizeDownload) {
+        val primary = metrics.first()
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
+            Column(Modifier.padding(SignalSpacing.Medium), verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+                Text(primary.label, style = MaterialTheme.typography.labelLarge)
+                Text(primary.value ?: stringResource(R.string.measurement_no_data), style = MaterialTheme.typography.displaySmall)
+                if (primary.value != null) Text(primary.unit, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth >= 280.dp && LocalDensity.current.fontScale <= 1.25f) {
             Row(horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
-                metrics.forEach { MetricTile(it, Modifier.weight(1f)) }
+                secondary.forEach { MetricTile(it, Modifier.weight(1f)) }
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
-                metrics.forEach { MetricTile(it, Modifier.fillMaxWidth()) }
+                secondary.forEach { MetricTile(it, Modifier.fillMaxWidth()) }
             }
         }
     }

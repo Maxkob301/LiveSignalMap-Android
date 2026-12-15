@@ -20,7 +20,7 @@ import com.livesignalmap.mobile.ui.theme.SignalSpacing
 
 @Composable
 fun NetworkModeSelector(
-    selectedMode: NetworkMode,
+    selectedMode: NetworkMode?,
     onModeSelected: (NetworkMode) -> Unit,
     modifier: Modifier = Modifier,
     mobileWeight: Float = 1f

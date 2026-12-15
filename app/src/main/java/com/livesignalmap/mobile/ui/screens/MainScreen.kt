@@ -216,12 +216,15 @@ internal fun MainScreen(
                         modifier = screenModifier,
                         auditorium = selectedAuditorium,
                         networkState = networkState,
+                        appMode = heatmapState.appMode,
                         auditoriumLabels = auditoriumLabels,
                         directoryNotice = if (heatmapState.appMode == AppMode.MAIN) {
                             heatmapState.directory.noticeFor(selectedRegion?.id)
                         } else null,
                         onRetryDirectory = heatmapViewModel::loadAuditoriumDirectory,
-                        onClearAuditorium = { selectedRegionId = null }
+                        onClearAuditorium = { selectedRegionId = null },
+                        onChooseAuditorium = { selectedTab = MainTab.MAP },
+                        onOpenStatistics = { selectedTab = MainTab.STATISTICS }
                     )
                 }
                 MainTab.STATISTICS -> {

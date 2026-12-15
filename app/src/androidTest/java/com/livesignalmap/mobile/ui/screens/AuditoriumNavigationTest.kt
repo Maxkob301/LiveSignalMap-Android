@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -54,6 +55,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.pinch
@@ -65,6 +67,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.livesignalmap.mobile.data.FloorMapLoader
+import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.BuildConfig
 import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.AppMode
@@ -99,6 +102,7 @@ import com.livesignalmap.mobile.domain.model.MeasurementSyncFailure
 import com.livesignalmap.mobile.domain.model.MeasurementSyncStatus
 import com.livesignalmap.mobile.domain.model.SpeedTestResult
 import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
+import com.livesignalmap.mobile.domain.service.CampusLocationChecker
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
@@ -120,6 +124,7 @@ import com.livesignalmap.mobile.ui.theme.DarkColorScheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -133,6 +138,7 @@ import java.io.File
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -174,7 +180,7 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText(measurementTabLabel).performClick()
         selectedRoom("185")
 
-        compose.onNodeWithText("Карта").performClick()
+        compose.onNodeWithText("Выбрать на карте").performClick()
         selectRegion(left = false)
         compose.onNodeWithText(measurementTabLabel).performClick()
         selectedRoom("127")
@@ -1145,8 +1151,15 @@ class AuditoriumNavigationTest {
             }
         }
         compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
+        val progress = compose.onNodeWithTag("measurement_progress").fetchSemanticsNode()
+        assertEquals(ProgressBarRangeInfo.Indeterminate, progress.config[SemanticsProperties.ProgressBarRangeInfo])
         compose.onNodeWithText("Отмена").performClick()
         assertEquals(1, cancellations)
+
+        compose.runOnIdle { state.value = SpeedTestState.Saving }
+        compose.onNodeWithText("Сохраняем измерение…").assertIsDisplayed()
+        compose.onNodeWithText("Отмена").assertDoesNotExist()
+        compose.onNodeWithText("Начать измерение").assertDoesNotExist()
 
         compose.runOnIdle { state.value = SpeedTestState.Error("Нет подключения") }
         compose.onNodeWithText("Нет подключения").assertIsDisplayed()
@@ -1166,8 +1179,172 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText("126.48").assertIsDisplayed()
         compose.onNodeWithText("34.18").assertIsDisplayed()
         compose.onNodeWithText("19.50").assertIsDisplayed()
+        compose.onNodeWithText("Сохранено на устройстве").assertIsDisplayed()
+        compose.onNodeWithText("Отправлено").assertIsDisplayed()
         compose.onNodeWithText("Повторить измерение").performClick()
         assertEquals(2, restarts)
+    }
+
+    @Test
+    fun measurementRedesignInLightTheme() = verifyMeasurementRedesign(dark = false)
+
+    @Test
+    fun measurementRedesignInDarkTheme() = verifyMeasurementRedesign(dark = true)
+
+    @Test
+    fun measurementRedesignAt320DpAndLargeText() = verifyMeasurementRedesign(dark = true, compact = true)
+
+    @Test
+    fun measurementRedesignAt320DpAndLargeTextInLightTheme() = verifyMeasurementRedesign(dark = false, compact = true)
+
+    private fun verifyMeasurementRedesign(dark: Boolean, compact: Boolean = false) {
+        val gate = CompletableDeferred<SpeedTestResult>()
+        val location = CompletableDeferred<CampusLocationCheck>()
+        val cancelled = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val transport = if (dark) NetworkTransport.CELLULAR else NetworkTransport.WIFI
+        val theme = if (dark) "dark" else "light"
+        val variant = if (compact) "compact-$theme" else theme
+        setScreen(
+            mappings = listOf(AuditoriumMapRegionDto(42L, "STR20-F1-185", "room-a")),
+            dark = dark, compact = compact, measurementTransport = transport,
+            useSystemFontScale = compact && compose.activity.resources.configuration.fontScale == 1.6f,
+            checkLocation = { location.await() },
+            measure = {
+                when (calls.incrementAndGet()) {
+                    1 -> gate.await()
+                    2 -> try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                    else -> error("Offline fixture failure")
+                }
+            }
+        )
+        grantMeasurementLocation()
+        selectRegion(left = true)
+        compose.onNodeWithText("Измерить скорость").performClick()
+        selectedRoom("185")
+        val selectedNetwork = if (dark) "Мобильная сеть" else "Wi-Fi"
+        val network = compose.onNode(hasText(selectedNetwork) and hasClickAction() and
+            hasAnyAncestor(hasTestTag("measurement_network_selector"))).assertIsSelected()
+        val networkTarget = network.getUnclippedBoundsInRoot()
+        check(networkTarget.right - networkTarget.left >= 48.dp && networkTarget.bottom - networkTarget.top >= 48.dp)
+        assertEquals(0, calls.get())
+        saveScreenshot("stage4-$variant-ready")
+        val start = compose.onNode(hasText("Начать измерение") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        val startTarget = start.getUnclippedBoundsInRoot()
+        with(compose.density) {
+            check((startTarget.bottom - startTarget.top).roundToPx() >= 48.dp.roundToPx()) { "Start target: $startTarget" }
+        }
+        start.performClick()
+        compose.onNodeWithText("Проверяем местоположение…").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Начать измерение").assertDoesNotExist()
+        location.complete(CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE))
+        compose.waitUntil(5_000) { calls.get() == 1 }
+        compose.onNodeWithText("Выполняется измерение…").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("measurement_progress").assertIsDisplayed()
+        saveScreenshot("stage4-$variant-running")
+        gate.complete(SpeedTestResult(126.48, 34.18, 19.5))
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Success }
+        val saved = runBlocking { database.measurementDao().observeAll().first().single() }
+        assertEquals(42L, saved.auditoriumId)
+        assertEquals(MeasurementSyncStatus.PENDING, saved.syncStatus)
+        val result = compose.onNodeWithText("Результат измерения").performScrollTo().assertIsDisplayed()
+        saveScreenshot("stage4-$variant-result")
+        val locale = compose.activity.resources.configuration.locales[0]
+        listOf(126.48, 34.18, 19.5).forEach { value ->
+            compose.onNodeWithText(formatMeasurementValue(value, locale)).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithText("Подключение: $selectedNetwork").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Сохранено на устройстве").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ожидает отправки").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Отправлено").assertDoesNotExist()
+        if (compact) saveScreenshot("stage4-$variant-result-saved")
+        compose.onNodeWithText("Открыть личную статистику").performScrollTo().performClick()
+        compose.onNodeWithTag("statistics_list").assertIsDisplayed()
+        compose.onNodeWithText(measurementTabLabel).performClick()
+        result.assertExists()
+        compose.onNodeWithText("Повторить измерение").performScrollTo().performClick()
+        compose.waitUntil(5_000) { calls.get() == 2 }
+        compose.onNodeWithText("Повторить измерение").assertDoesNotExist()
+        val cancel = compose.onNode(hasText("Отмена") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        val cancelTarget = cancel.getUnclippedBoundsInRoot()
+        with(compose.density) {
+            check((cancelTarget.bottom - cancelTarget.top).roundToPx() >= 48.dp.roundToPx()) { "Cancel target: $cancelTarget" }
+        }
+        cancel.performClick()
+        compose.waitUntil(5_000) { cancelled.isCompleted && measurement.speedTestState.value == SpeedTestState.Idle }
+        assertEquals(1, runBlocking { database.measurementDao().observeAll().first().size })
+        compose.onNodeWithText("Начать измерение").performScrollTo().performClick()
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Error }
+        compose.onNodeWithText("Не удалось выполнить измерение").performScrollTo().assertIsDisplayed()
+        saveScreenshot("stage4-$variant-error")
+        compose.onNodeWithText("Повторить измерение").performScrollTo().assertIsDisplayed()
+        assertEquals(3, calls.get())
+    }
+
+    @Test
+    fun measurementQuotaWarningKeepsTheServiceIdle() {
+        val calls = AtomicInteger()
+        val quota = MLabMeasurementQuota(elapsedMillis = { 0L }, read = {
+            (listOf(-1L, 0L) + List(40) { 0L }).joinToString(",")
+        })
+        setScreen(emptyList(), quota = quota, measure = {
+            calls.incrementAndGet()
+            error("Quota must block the service")
+        })
+        grantMeasurementLocation()
+        compose.onNodeWithText(measurementTabLabel).performClick()
+        compose.onNodeWithText("Начать измерение").performScrollTo().performClick()
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.QuotaReached }
+        compose.onNodeWithText("Исчерпан локальный лимит M-Lab", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Повторить измерение").performScrollTo().assertIsDisplayed()
+        assertEquals(0, calls.get())
+        assertEquals(0, runBlocking { database.measurementDao().observeAll().first().size })
+    }
+
+    @Test
+    fun measurementKeepsVpnConsentAndLocalConfirmationInDemo() {
+        val vpn = NetworkState(1, NetworkTransport.WIFI, true, true, true)
+        val network = MutableStateFlow(vpn)
+        val calls = AtomicInteger()
+        setScreen(
+            emptyList(), networkOverride = network, consent = MLabConsentStore(),
+            appMode = AppModeStore(read = { AppMode.DEMO.name }),
+            checkLocation = { CampusLocationCheck(CampusLocationStatus.OUTSIDE, null) },
+            measure = { calls.incrementAndGet(); SpeedTestResult(80.0, 15.0, null) }
+        )
+        grantMeasurementLocation()
+        compose.onNodeWithText(measurementTabLabel).performClick()
+        compose.onNodeWithText("Демо-режим. Результат сохраняется только на устройстве.").assertIsDisplayed()
+        val warning = "Отключите VPN перед измерением скорости"
+        compose.onNodeWithText(warning).assertIsDisplayed()
+        compose.onNodeWithText("Начать измерение").performScrollTo().performClick()
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Error }
+        compose.onNodeWithText(warning).performScrollTo().assertIsDisplayed()
+        assertEquals(0, calls.get())
+        compose.runOnIdle { network.value = vpn.copy(isVpnActive = false) }
+        compose.onNodeWithText("Повторить измерение").performScrollTo().performClick()
+        compose.onNodeWithText("Измерение скорости с M-Lab").assertIsDisplayed()
+        compose.onNodeWithText("Данные измерений, включая публичный IP-адрес", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        assertEquals(0, calls.get())
+        compose.onNodeWithText("Согласиться и начать измерение").performClick()
+        compose.onNodeWithText("Вы вне территории корпуса").assertIsDisplayed()
+        compose.onNodeWithText("Измерение будет сохранено в личной истории", substring = true).assertIsDisplayed()
+        assertEquals(0, calls.get())
+        compose.onNodeWithText("Продолжить измерение").performClick()
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Success }
+        compose.onNodeWithText("Сохранено на устройстве").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Только на устройстве").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ожидает отправки").assertDoesNotExist()
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, runBlocking { database.measurementDao().observeAll().first().single().syncStatus })
+        assertEquals(1, calls.get())
+    }
+
+    private fun grantMeasurementLocation() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val target = instrumentation.targetContext.packageName
+        instrumentation.uiAutomation.grantRuntimePermission(target, Manifest.permission.ACCESS_COARSE_LOCATION)
+        instrumentation.uiAutomation.grantRuntimePermission(target, Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
     private fun verifyDesign(dark: Boolean) {
@@ -1332,7 +1509,8 @@ class AuditoriumNavigationTest {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val compact = name.startsWith("multifloor-dark-compact") || name.startsWith("navigation-compact") ||
-            name.startsWith("stage3a-compact") || name.startsWith("stage3b-compact") || name.startsWith("stage3c-compact")
+            name.startsWith("stage3a-compact") || name.startsWith("stage3b-compact") || name.startsWith("stage3c-compact") ||
+            name.startsWith("stage4-compact")
         val node = if (compact) compose.onNodeWithTag("compact_viewport") else compose.onRoot()
         val image = if (window) checkNotNull(instrumentation.uiAutomation.takeScreenshot())
             else node.captureToImage().asAndroidBitmap()
@@ -1370,7 +1548,13 @@ class AuditoriumNavigationTest {
         showSettings: Boolean = false,
         useSystemFontScale: Boolean = false,
         appMode: AppModeStore = AppModeStore(),
-        demoSource: DemoHeatmapSource? = null
+        demoSource: DemoHeatmapSource? = null,
+        checkLocation: CampusLocationChecker = CampusLocationChecker {
+            CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE)
+        },
+        quota: MLabMeasurementQuota = MLabMeasurementQuota(),
+        consent: MLabConsentStore = MLabConsentStore(readVersion = { MLabConsentStore.CURRENT_NOTICE_VERSION }),
+        networkOverride: MutableStateFlow<NetworkState>? = null
     ) {
         database = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext(),
@@ -1385,15 +1569,16 @@ class AuditoriumNavigationTest {
             override suspend fun getAuditoriumMapRegions() = mappings
         }), appMode = appMode, demoSource = demoSource)
         val measurementNetwork = NetworkState(1, measurementTransport, true, true, false)
+        val observedNetwork = networkOverride ?: MutableStateFlow(
+            if (measure == null) NetworkState.DISCONNECTED else measurementNetwork
+        )
         measurement = MeasurementViewModel(
             repository = MeasurementRepository(database.measurementDao()),
             speedTestService = object : SpeedTestService {
                 override suspend fun measure(): SpeedTestResult = measure?.invoke() ?: error("Unexpected speed test")
             },
             networkMonitor = object : NetworkMonitor {
-                override val networkState = MutableStateFlow(
-                    if (measure == null) NetworkState.DISCONNECTED else measurementNetwork
-                )
+                override val networkState = observedNetwork
                 override fun getCurrentState() = networkState.value
             },
             metadataSource = object : MeasurementMetadataSource {
@@ -1405,9 +1590,11 @@ class AuditoriumNavigationTest {
                     else MeasurementMetadata(bssid = "02:00:00:00:00:01")
                 }
             },
-            campusLocationChecker = { CampusLocationCheck(CampusLocationStatus.INSIDE, null, Long.MAX_VALUE) },
+            campusLocationChecker = checkLocation,
             enqueueMeasurementRetry = { onRetry() },
-            mLabConsent = MLabConsentStore(readVersion = { MLabConsentStore.CURRENT_NOTICE_VERSION })
+            appMode = appMode,
+            mLabConsent = consent,
+            mLabQuota = quota
         )
         compose.runOnUiThread {
             val transparent = android.graphics.Color.TRANSPARENT
@@ -1427,9 +1614,10 @@ class AuditoriumNavigationTest {
                     LocalConfiguration provides configuration
                 ) {
                     Box(if (compact) Modifier.width(320.dp).testTag("compact_viewport") else Modifier) {
+                        val network = observedNetwork.collectAsState().value
                         MainScreen(
                             plans(), heatmap, measurement,
-                            measurementNetwork,
+                            network,
                             onModeSelected = if (showSettings) ({}) else null
                         )
                     }

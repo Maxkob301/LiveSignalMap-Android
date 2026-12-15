@@ -5,6 +5,7 @@ import com.livesignalmap.mobile.data.MLabConsentStore
 import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -19,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
@@ -101,9 +103,20 @@ import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.components.FloorPlanTransform
-import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
+import com.livesignalmap.mobile.ui.components.DrawingBounds
+import com.livesignalmap.mobile.ui.components.INDICATOR_NO_SPACE
+import com.livesignalmap.mobile.ui.components.INDICATOR_OUTSIDE_VIEWPORT
+import com.livesignalmap.mobile.ui.components.QualityIndicatorImages
+import com.livesignalmap.mobile.ui.components.QualityIndicatorStyle
+import com.livesignalmap.mobile.ui.components.qualityIndicatorPixelSize
+import com.livesignalmap.mobile.ui.components.qualityIndicatorTopLeft
+import com.livesignalmap.mobile.ui.components.selectQualityIndicatorSize
+import com.livesignalmap.mobile.ui.mapper.NetworkQuality
 import com.livesignalmap.mobile.ui.measurement.SpeedTestState
 import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
+import com.livesignalmap.mobile.ui.theme.LightSignalColors
+import com.livesignalmap.mobile.ui.theme.DarkSignalColors
+import com.livesignalmap.mobile.ui.theme.DarkColorScheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
@@ -113,6 +126,7 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 import java.io.File
@@ -216,18 +230,18 @@ class AuditoriumNavigationTest {
         ))
         waitForDirectory()
         floor(1).assertIsSelected()
-        val ordered = (3 downTo 1).map { floor(it).fetchSemanticsNode().boundsInRoot.top }
-        assertEquals(ordered.sorted(), ordered)
+        assertFloorSwitcherAboveMap(1..3)
         assertEquals(3, requests.size)
         operatorControl().assertDoesNotExist()
         val legend = compose.onNodeWithContentDescription("Легенда качества сети")
-        val legendMetric = compose.onNodeWithText("Заливка аудиторий по медианной скорости скачивания")
+        val legendMetric = compose.onNodeWithText("Качество по медианной скорости скачивания")
         legendMetric.assertDoesNotExist()
         saveScreenshot("stage3a-wifi-light")
         legend.performClick().assertIsOn()
         legendMetric.assertIsDisplayed()
         compose.onNodeWithText("Низкая: от 0 до 20 Мбит/с, не включая 20").assertIsDisplayed()
-        compose.onNodeWithText("Без цветовой заливки: нет валидного значения").assertIsDisplayed()
+        compose.onNodeWithText("Нет данных о скорости").assertIsDisplayed()
+        compose.onNodeWithText("Приблизьте карту, чтобы увидеть подробные индикаторы").assertIsDisplayed()
         compose.onNodeWithTag("floor_plan").assertIsDisplayed()
         saveScreenshot("stage3a-legend-light")
         legend.performClick().assertIsOff()
@@ -298,6 +312,9 @@ class AuditoriumNavigationTest {
         selectOperatorThroughUi("Оператор А")
         val filtered = cameraImage()
         check(!overall.sameAs(filtered)) { "The operator has a different quality band on the map" }
+        val palette = LightSignalColors.heatmap
+        check(overall.containsColor(palette.medium.toArgb()) && !overall.containsColor(palette.low.toArgb()))
+        check(filtered.containsColor(palette.low.toArgb()) && !filtered.containsColor(palette.medium.toArgb()))
         tapDemoRoom(plans[0])
         val resources = compose.activity.resources
         val speed = formatMeasurementValue(12.0, resources.configuration.locales[0])
@@ -405,7 +422,7 @@ class AuditoriumNavigationTest {
         operatorOption(longOperator).assertDoesNotExist()
         operatorOption("Все операторы").performClick()
         compose.onNodeWithContentDescription("Легенда качества сети").performClick().assertIsOn()
-        compose.onNodeWithText("Заливка аудиторий по медианной скорости скачивания").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Качество по медианной скорости скачивания").performScrollTo().assertIsDisplayed()
         saveScreenshot("stage3a-compact-legend-dark")
         compose.onNodeWithContentDescription("Легенда качества сети").performScrollTo().performClick().assertIsOff()
     }
@@ -523,6 +540,298 @@ class AuditoriumNavigationTest {
     }
 
     @Test
+    fun realPlanComparisonInLightTheme() = captureRealPlanComparison(dark = false)
+
+    @Test
+    fun realPlanComparisonInDarkTheme() = captureRealPlanComparison(dark = true)
+
+    @Test
+    fun realDemoMultipartRoomAndUnboundRoomKeepTheirHitTargets() {
+        val requests = ConcurrentLinkedQueue<String>()
+        val plans = openRealDemoMap(dark = false, requests = requests)
+        val second = plans.single { it.key.floor == 2 }
+        val state = heatmap.uiState.value
+        val bindings = state.directory.mappings.filter { it.roomCode == "STR20-F2-R-1xs" }
+        assertEquals(3, bindings.size)
+        val anchor = floorQualityAnchors(second, bindings).single()
+        val room = checkNotNull(state.wifi.data?.single { it.auditoriumId == anchor.auditoriumId })
+        val resources = compose.activity.resources
+        val speed = formatMeasurementValue(checkNotNull(room.medianDownloadSpeed), resources.configuration.locales[0])
+        val wifiMetric = resources.getString(R.string.map_download, resources.getString(R.string.map_speed_value, speed))
+        floor(2).performClick()
+        val legend = compose.onNodeWithContentDescription("Легенда качества сети")
+        legend.performClick().assertIsOn()
+        compose.onNodeWithText("Нет данных о скорости").assertIsDisplayed()
+        saveScreenshot("stage3b-legend-light")
+        legend.performClick().assertIsOff()
+        val segments = bindings.map { binding -> second.regions.single { it.id == binding.regionId } }
+        // A segment which only shares the auditorium ID has no indicator at its own label point.
+        for (segment in segments.filter { it.id != anchor.region.id }) {
+            tapRoom(second, segment)
+            compose.onNodeWithText("Помещение №6").assertIsDisplayed()
+            compose.onNode(hasText(wifiMetric) and hasAnyAncestor(hasTestTag("auditorium_card")))
+                .performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("Закрыть").performScrollTo().performClick()
+            compose.onNodeWithTag("floor_plan").performTouchInput {
+                swipe(center, center + Offset(0f, height * 0.3f))
+            }
+        }
+        tapRoom(second, anchor.region)
+        compose.onNodeWithText("Помещение №6").assertIsDisplayed()
+        saveScreenshot("stage3b-multipart-selected")
+        floor(3).performClick()
+        val third = plans.single { it.key.floor == 3 }
+        val unbound = third.regions.single { it.id == "str20-f3-2rq" }
+        check(state.directory.mappings.none { it.regionId == unbound.id })
+        tapRoom(third, unbound)
+        compose.onNodeWithText("Помещение без номера").assertIsDisplayed()
+        saveScreenshot("stage3b-unbound-selected")
+        compose.onNodeWithText("Перейти к измерению").performScrollTo().performClick()
+        compose.onNodeWithText("Измерение скорости").assertIsDisplayed()
+        compose.onNodeWithText("Аудитория для нового замера: Помещение без номера").assertIsDisplayed()
+        assertEquals(0, requests.size)
+    }
+
+    @Test
+    fun realDemoMobileAndLegendAtLargeFontSize() {
+        val requests = ConcurrentLinkedQueue<String>()
+        val plans = openRealDemoMap(dark = true, requests = requests, compact = true)
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        floor(2).performClick()
+        operatorControl().performClick()
+        operatorOption("Все операторы").assertIsSelected()
+        operatorOption("Демо-оператор А").performClick()
+        assertEquals("Демо-оператор А", heatmap.uiState.value.selectedOperator)
+        floor(2).assertIsSelected()
+        val map = compose.onNodeWithTag("floor_plan")
+        val overviewBounds = map.fetchSemanticsNode().boundsInRoot
+        val outline = DarkColorScheme.outline.toArgb()
+        val overviewHasWalls = map.captureToImage().asAndroidBitmap().let {
+            try { it.containsColor(outline) } finally { it.recycle() }
+        }
+        saveScreenshot("stage3b-compact-mobile-operator-overview")
+        check(overviewHasWalls) { "Floor 2 must show its plan in the initial camera" }
+
+        zoomDemoMap()
+        val zoomedBounds = map.fetchSemanticsNode().boundsInRoot
+        val zoomedHasWalls = map.captureToImage().asAndroidBitmap().let {
+            try { it.containsColor(outline) } finally { it.recycle() }
+        }
+        check(overviewBounds == zoomedBounds) { "Pinch must not resize the map viewport" }
+        android.util.Log.i(
+            "CompactFloor2Camera",
+            "viewport=${overviewBounds.size} overviewHasWalls=$overviewHasWalls zoomedHasWalls=$zoomedHasWalls"
+        )
+        saveScreenshot("stage3b-compact-mobile-operator-after-pinch")
+        val legend = compose.onNodeWithContentDescription("Легенда качества сети")
+        legend.performClick().assertIsOn()
+        compose.onNodeWithText("Нет данных о скорости").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Приблизьте карту, чтобы увидеть подробные индикаторы").performScrollTo().assertIsDisplayed()
+        saveScreenshot("stage3b-compact-legend")
+        legend.performScrollTo().performClick().assertIsOff()
+        floor(4).performClick().assertIsSelected()
+        assertFloorSwitcherAboveMap(1..4)
+        floor(1).assertIsDisplayed().performClick().assertIsSelected()
+        val first = plans.single { it.key.floor == 1 }
+        val focus = floorQualityAnchors(first, heatmap.uiState.value.directory.mappings).minBy {
+            (it.position - first.displayBounds.center).getDistanceSquared()
+        }
+        repeat(3) {
+            compose.onNodeWithTag("floor_plan").performTouchInput {
+                val transform = requireNotNull(FloorPlanTransform.fit(
+                    first.displayBounds, Size(width.toFloat(), height.toFloat()), 24.dp.toPx()
+                ))
+                val point = transform.toScreen(focus.position, 1f, Offset.Zero)
+                val span = minOf(width * 0.30f, point.x * 0.85f, (width - point.x) * 0.85f)
+                pinch(
+                    point - Offset(span / 2.8f, 0f), point - Offset(span, 0f),
+                    point + Offset(span / 2.8f, 0f), point + Offset(span, 0f)
+                )
+            }
+        }
+        saveScreenshot("stage3b-compact-max-detail")
+        assertEquals(0, requests.size)
+    }
+
+    private fun captureRealPlanComparison(dark: Boolean) {
+        val requests = ConcurrentLinkedQueue<String>()
+        val plans = openRealDemoMap(dark, requests)
+        val theme = if (dark) "dark" else "light"
+        val captureFrames = InstrumentationRegistry.getArguments().getString("captureFrames") == "true"
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val map = compose.onNodeWithTag("floor_plan")
+        for (plan in plans.sortedBy { it.key.floor }) {
+            val number = plan.key.floor
+            floor(number).performClick().assertIsSelected()
+            val name = "stage3b-$theme-floor-$number"
+            verifyOverviewIndicatorCoverage(plan, theme)
+            saveScreenshot("$name-overview")
+            val focusRegion = plan.regions.filter { it.type == "room" && it.verified && it.number != null }
+                .minBy { (it.labelPosition - plan.displayBounds.center).getDistanceSquared() }
+            if (captureFrames) frameStats(reset = true)
+            map.performTouchInput {
+                val transform = requireNotNull(FloorPlanTransform.fit(
+                    plan.displayBounds, Size(width.toFloat(), height.toFloat()), 24.dp.toPx()
+                ))
+                val focus = transform.toScreen(focusRegion.labelPosition, 1f, Offset.Zero)
+                val room = minOf(width * 0.12f, focus.x * 0.75f, (width - focus.x) * 0.75f)
+                pinch(
+                    focus - Offset(room, 0f), center - Offset(room * 2.7f, 0f),
+                    focus + Offset(room, 0f), center + Offset(room * 2.7f, 0f), 600L
+                )
+            }
+            saveScreenshot("$name-mid")
+            repeat(2) { zoomDemoMap() }
+            map.performTouchInput {
+                swipe(Offset(width * 0.50f, height * 0.50f), Offset(width * 0.43f, height * 0.56f), 360L)
+            }
+            compose.waitForIdle()
+            if (captureFrames) File(context.filesDir, "$name-frames.txt").writeText(frameStats())
+            saveScreenshot("$name-max")
+        }
+        assertEquals(0, requests.size)
+    }
+
+    private fun verifyOverviewIndicatorCoverage(plan: FloorPlan, theme: String) {
+        assertFloorSwitcherAboveMap(1..4)
+        val viewport = compose.onNodeWithTag("floor_plan").fetchSemanticsNode().boundsInRoot.size
+        val density = compose.density
+        val transform = requireNotNull(FloorPlanTransform.fit(plan.displayBounds, viewport, with(density) { 24.dp.toPx() }))
+        val scale = transform.horizontalLength(1f, 1f)
+        val floor = heatmap.uiState.value.forPlan(plan)
+        val markers = floorQualityAnchors(plan, floor.directory.mappings).withQuality(floor.wifi.data.orEmpty())
+        val sizes = NetworkQuality.entries.associateWith {
+            listOf(qualityIndicatorPixelSize(density, QualityIndicatorStyle.OVERVIEW, it))
+        }
+        val margin = with(density) { 1.5.dp.toPx() }
+        val leftWing = plan.displayBounds.left + plan.displayBounds.width / 4f
+        val occupied = DrawingBounds(markers.size)
+        var outside = 0
+        var noSpace = 0
+        var leftVisible = 0
+        val visible = IntArray(NetworkQuality.entries.size)
+        for ((anchor, quality) in markers) {
+            val center = transform.toScreen(anchor.position, 1f, Offset.Zero)
+            val qualitySizes = sizes.getValue(quality)
+            when (selectQualityIndicatorSize(anchor, center, scale, null, viewport, margin, qualitySizes, occupied)) {
+                INDICATOR_OUTSIDE_VIEWPORT -> outside++
+                INDICATOR_NO_SPACE -> noSpace++
+                else -> {
+                    val size = qualitySizes.single()
+                    val topLeft = qualityIndicatorTopLeft(center, size, null)
+                    val bounds = Rect(topLeft, size)
+                    occupied.add(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                    visible[quality.ordinal]++
+                    if (anchor.position.x < leftWing) leftVisible++
+                }
+            }
+        }
+        assertEquals(markers.size, visible.sum() + outside + noSpace)
+        check(visible.all { it > 0 })
+        android.util.Log.i(
+            "FinalIndicatorCoverage",
+            "theme=$theme floor=${plan.key.floor} models=${markers.size} visible=${visible.sum()} " +
+                "categories=${visible.joinToString(",")} outside=$outside noSpace=$noSpace " +
+                "leftQuarterVisible=$leftVisible viewport=$viewport"
+        )
+    }
+
+    private fun assertFloorSwitcherAboveMap(numbers: IntRange) {
+        val map = compose.onNodeWithTag("floor_plan").fetchSemanticsNode().boundsInRoot
+        val switcher = compose.onNodeWithTag("floor_switcher").fetchSemanticsNode().boundsInRoot
+        val buttons = numbers.map { number ->
+            val node = floor(number).assertIsDisplayed()
+            val target = node.getUnclippedBoundsInRoot()
+            check(target.right - target.left >= 48.dp && target.bottom - target.top >= 48.dp)
+            node.fetchSemanticsNode().boundsInRoot
+        }
+        check(switcher.bottom <= map.top)
+        check(buttons.zipWithNext().all { (left, right) -> left.right <= right.left && left.top == right.top })
+    }
+
+    @Test
+    fun bothIndicatorStylesPreserveFourQualityShapesInBothThemes() {
+        for (palette in listOf(LightSignalColors.heatmap, DarkSignalColors.heatmap)) {
+            val images = QualityIndicatorImages(Density(2f), palette)
+            for (style in QualityIndicatorStyle.entries) {
+                val index = style.ordinal
+                for ((quality, color) in listOf(
+                    NetworkQuality.HIGH to palette.high, NetworkQuality.MEDIUM to palette.medium,
+                    NetworkQuality.LOW to palette.low
+                )) {
+                    val bitmap = images[index, quality].asAndroidBitmap()
+                    if (style == QualityIndicatorStyle.OVERVIEW) {
+                        assertEquals(quality.activeBars, colorRuns(bitmap, color.toArgb()))
+                        assertEquals(bitmap.height, (0 until bitmap.height).count { y ->
+                            (0 until bitmap.width).any { x -> bitmap.getPixel(x, y) == color.toArgb() }
+                        })
+                        continue
+                    }
+                    val filled = (0..2).count { bar ->
+                        val x = (bitmap.width * (1.5f + 5.5f * bar) / 14f).toInt()
+                        val y = (bitmap.height * (1f - (bar + 1) / 6f)).toInt()
+                        bitmap.getPixel(x, y) == color.toArgb()
+                    }
+                    assertEquals(quality.activeBars, filled)
+                }
+                val noData = images[index, NetworkQuality.NO_DATA].asAndroidBitmap()
+                if (style == QualityIndicatorStyle.OVERVIEW) {
+                    assertEquals(1, colorRuns(noData, palette.neutral.toArgb()))
+                    val low = images[index, NetworkQuality.LOW].asAndroidBitmap()
+                    check(noData.width > low.width && noData.height < low.height)
+                    continue
+                }
+                val high = images[index, NetworkQuality.HIGH].asAndroidBitmap()
+                val gapX = (noData.width * 0.30f).toInt()
+                assertTrue((0 until noData.height).any {
+                    android.graphics.Color.alpha(noData.getPixel(gapX, it)) > 0 &&
+                        android.graphics.Color.alpha(high.getPixel(gapX, it)) == 0
+                })
+            }
+        }
+    }
+
+    private fun colorRuns(bitmap: Bitmap, color: Int): Int {
+        val y = bitmap.height / 2
+        return (0 until bitmap.width).count { x ->
+            bitmap.getPixel(x, y) == color && (x == 0 || bitmap.getPixel(x - 1, y) != color)
+        }
+    }
+
+    private fun openRealDemoMap(
+        dark: Boolean,
+        requests: ConcurrentLinkedQueue<String>,
+        compact: Boolean = false
+    ): List<FloorPlan> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val plans = runBlocking {
+            val catalog = FloorMapLoader.loadCatalog(context)
+            check(catalog.errors.isEmpty())
+            catalog.plans.values.toList()
+        }
+        assertEquals(setOf(1, 2, 3, 4), plans.map { it.key.floor }.toSet())
+        setScreen(
+            emptyList(), plans = { plans }, api = multifloorApi(requests), dark = dark, compact = compact,
+            appMode = AppModeStore(read = { AppMode.DEMO.name }),
+            demoSource = DemoHeatmapSource {
+                context.assets.open("demo_auditoriums.tsv").bufferedReader().use { it.readText() }
+            }
+        )
+        waitForDirectory()
+        compose.onNodeWithText("Демо-режим. Синтетические данные").assertIsDisplayed()
+        return plans
+    }
+
+    private fun frameStats(reset: Boolean = false): String {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val packageName = instrumentation.targetContext.packageName
+        val action = if (reset) "reset" else "framestats"
+        return ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("dumpsys gfxinfo $packageName $action")
+        ).bufferedReader().use { it.readText() }
+    }
+
+    @Test
     fun allNavigationTabsInLightTheme() = verifyNavigationTabs("light")
 
     @Test
@@ -637,12 +946,15 @@ class AuditoriumNavigationTest {
             history = listOf(sampleMeasurement().copy(id = "confirmed-history", auditoriumId = auditoriumId)))
         waitForDirectory()
         val state = heatmap.uiState.value
-        val wifi = HeatmapColorMapper.forAggregates((state.wifi as HeatmapLayerState.Loaded).data, segmentBindings)
-        val mobile = HeatmapColorMapper.forAggregates(state.forPlan(second).mobile.data.orEmpty(), segmentBindings)
-        for (colors in listOf(wifi, mobile)) {
-            assertEquals(segments.map { it.id }.toSet(), colors.keys)
-            assertEquals(1, colors.values.distinct().size)
-        }
+        assertEquals(segments.map { it.id }.toSet(), segmentBindings.map { it.regionId }.toSet())
+        val anchor = floorQualityAnchors(second, segmentBindings)
+        assertEquals(auditoriumId, anchor.single().auditoriumId)
+        val wifi = (state.wifi as HeatmapLayerState.Loaded).data
+        val mobile = state.forPlan(second).mobile.data.orEmpty()
+        assertEquals(1, anchor.withQuality(wifi).size)
+        assertEquals(1, anchor.withQuality(mobile).size)
+        check(anchor.withQuality(wifi).single().quality.activeBars > 0)
+        check(anchor.withQuality(mobile).single().quality.activeBars > 0)
         val theme = if (dark) "dark" else "light"
         val initialRequests = requests.toList()
         for (number in 1..4) {
@@ -948,7 +1260,7 @@ class AuditoriumNavigationTest {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val compact = name.startsWith("multifloor-dark-compact") || name.startsWith("navigation-compact") ||
-            name.startsWith("stage3a-compact")
+            name.startsWith("stage3a-compact") || name.startsWith("stage3b-compact")
         val node = if (compact) compose.onNodeWithTag("compact_viewport") else compose.onRoot()
         val image = if (window) checkNotNull(instrumentation.uiAutomation.takeScreenshot())
             else node.captureToImage().asAndroidBitmap()
@@ -1171,6 +1483,12 @@ class AuditoriumNavigationTest {
         val image = compose.onNodeWithTag("floor_plan").captureToImage().asAndroidBitmap()
         return Bitmap.createBitmap(image, image.width / 4, image.height / 3, image.width / 2, image.height / 3)
             .also { image.recycle() }
+    }
+
+    private fun Bitmap.containsColor(color: Int): Boolean {
+        val pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        return color in pixels
     }
 
     private fun testPlan(): FloorPlan {

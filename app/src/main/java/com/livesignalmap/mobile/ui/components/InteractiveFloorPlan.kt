@@ -16,10 +16,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import android.graphics.Paint
+import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 
 private val OffsetSaver = listSaver<Offset, Float>(
     save = { offset ->
@@ -50,7 +54,7 @@ internal fun InteractiveFloorPlan(
     modifier: Modifier = Modifier,
     selectedRegionId: String? = null,
     bottomOcclusionPx: Int = 0,
-    regionColors: Map<String, Color> = emptyMap(),
+    qualityMarkers: List<FloorQualityMarker> = emptyList(),
     onRegionSelected: (FloorRegion?) -> Unit = {}
 ) = key(plan.key.buildingKey, plan.key.floor) {
     val currentOnRegionSelected by rememberUpdatedState(onRegionSelected)
@@ -77,6 +81,29 @@ internal fun InteractiveFloorPlan(
     }
 
     val colors = MaterialTheme.colorScheme
+    val heatmap = LocalSignalColors.current.heatmap
+    val indicatorImages = remember(density.density, heatmap) { QualityIndicatorImages(density, heatmap) }
+    val drawings = remember(plan, colors) {
+        regions.filter { it.polygon.size >= 3 }.map { region ->
+            val polygon = region.polygon
+            val path = Path().apply {
+                moveTo(polygon.first().x, polygon.first().y)
+                for (index in 1 until polygon.size) lineTo(polygon[index].x, polygon[index].y)
+                close()
+            }
+            val rect = Rect(polygon.minOf { it.x }, polygon.minOf { it.y }, polygon.maxOf { it.x }, polygon.maxOf { it.y })
+            val neutral = when (region.type) {
+                "room" -> colors.surfaceBright
+                "corridor" -> colors.surface
+                "service" -> colors.surfaceDim
+                else -> colors.surfaceVariant.copy(alpha = 0.35f).compositeOver(colors.surface)
+            }
+            RegionDrawing(region, path, rect, neutral, colors.primary.copy(alpha = 0.18f).compositeOver(neutral))
+        }
+    }
+    val occupied = remember(drawings.size, qualityMarkers.size) {
+        DrawingBounds(drawings.size + qualityMarkers.size)
+    }
     val labelPaint = remember(colors.onSurface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = colors.onSurface.toArgb()
@@ -112,93 +139,87 @@ internal fun InteractiveFloorPlan(
             }
     ) {
         val transform = FloorPlanTransform.fit(bounds, size, paddingPx) ?: return@Canvas
-        regions.forEach { region ->
-            if (region.polygon.size < 3) return@forEach
-
-            val path = Path().apply {
-                val first = transform.toScreen(region.polygon.first(), zoom, pan)
-                moveTo(first.x, first.y)
-
-                region.polygon.drop(1).forEach { point ->
-                    val transformed = transform.toScreen(point, zoom, pan)
-                    lineTo(transformed.x, transformed.y)
-                }
-
-                close()
+        val scale = transform.horizontalLength(1f, zoom)
+        val origin = transform.toScreen(Offset.Zero, zoom, pan)
+        val regularStroke = Stroke(1.5.dp.toPx() / scale)
+        val selectedStroke = Stroke(3.dp.toPx() / scale)
+        val strokeMargin = Offset(2.dp.toPx(), 2.dp.toPx())
+        val visible = Rect(
+            transform.toPlan(-strokeMargin, zoom, pan),
+            transform.toPlan(Offset(size.width, size.height) + strokeMargin, zoom, pan)
+        )
+        withTransform({
+            translate(origin.x, origin.y)
+            scale(scale, scale, Offset.Zero)
+        }) {
+            for ((region, path, bounds, neutral, selectedFill) in drawings) {
+                if (!visible.overlaps(bounds)) continue
+                val selected = region.id == selectedRegionId
+                drawPath(path, if (selected) selectedFill else neutral)
+                drawPath(path, if (selected) colors.primary else colors.outline,
+                    style = if (selected) selectedStroke else regularStroke)
             }
-
-            val isSelected = region.id == selectedRegionId
-
-
-            val heatmapColor = regionColors[region.id]
-
-            val fillColor = when {
-                isSelected -> colors.primary.copy(alpha = 0.32f)
-                heatmapColor != null -> heatmapColor.copy(alpha = 0.55f)
-                else -> Color.Gray.copy(alpha = 0.22f)
-            }
-
-            drawPath(
-                path = path,
-                color = fillColor
-            )
-
-
-            drawPath(
-                path = path,
-                color = if (isSelected) {
-                    colors.primary
-                } else {
-                    colors.outline
-                },
-                style = Stroke(
-                    width = if (isSelected) 3.dp.toPx() else 1.5.dp.toPx()
-                )
-            )
-
         }
-        if (zoom >= 1.5f) {
-            drawContext.canvas.nativeCanvas.apply {
-                regions.forEach { region ->
-                    val number = region.number ?: return@forEach
-
-                    val screenPosition = transform.toScreen(region.labelPosition, zoom, pan)
-
-                    val minX = region.polygon.minOf { it.x }
-                    val maxX = region.polygon.maxOf { it.x }
-
-
-                    val roomWidth = transform.horizontalLength(maxX - minX, zoom)
-
-
-                    val availableWidth = roomWidth * 0.8f
-
-
-                    val preferredFontSize = (13f * zoom).coerceIn(13f, 36f)
-
-                    labelPaint.textSize = preferredFontSize
-
-
-                    val textWidth = labelPaint.measureText(number)
-
-
-                    val fontSize = if (textWidth > availableWidth && textWidth > 0f) {
-                        preferredFontSize * (availableWidth / textWidth)
-                    } else {
-                        preferredFontSize
-                    }
-
-                    labelPaint.textSize = fontSize
-
-                    drawText(
-                        number,
-                        screenPosition.x,
-                        screenPosition.y -
-                                (labelPaint.ascent() + labelPaint.descent()) / 2f,
-                        labelPaint
-                    )
+        occupied.clear()
+        val firstStyle = firstQualityIndicatorStyle(zoom)
+        val showLabels = firstStyle == QualityIndicatorStyle.DETAIL
+        val preferredFontSize = (13f * zoom).coerceIn(13f, 36f)
+        labelPaint.textSize = preferredFontSize
+        val preferredHalfHeight = (labelPaint.descent() - labelPaint.ascent()) / 2f
+        if (showLabels) {
+            val canvas = drawContext.canvas.nativeCanvas
+            for ((region, _, bounds) in drawings) {
+                val number = region.number ?: continue
+                val screenPosition = transform.toScreen(region.labelPosition, zoom, pan)
+                val availableWidth = bounds.width * scale * 0.8f
+                if (screenPosition.x < -availableWidth / 2 || screenPosition.x > size.width + availableWidth / 2 ||
+                    screenPosition.y < -preferredHalfHeight || screenPosition.y > size.height + preferredHalfHeight
+                ) continue
+                labelPaint.textSize = preferredFontSize
+                val textWidth = labelPaint.measureText(number)
+                if (textWidth > availableWidth && textWidth > 0f) {
+                    labelPaint.textSize = preferredFontSize * (availableWidth / textWidth)
                 }
+                val halfWidth = minOf(textWidth, availableWidth) / 2f
+                val halfHeight = (labelPaint.descent() - labelPaint.ascent()) / 2f
+                val left = screenPosition.x - halfWidth
+                val right = screenPosition.x + halfWidth
+                val top = screenPosition.y - halfHeight
+                val bottom = screenPosition.y + halfHeight
+                if (right < 0f || left > size.width || bottom < 0f || top > size.height) continue
+                occupied.add(left, top, right, bottom)
+                canvas.drawText(
+                    number, screenPosition.x, screenPosition.y - (labelPaint.ascent() + labelPaint.descent()) / 2f,
+                    labelPaint
+                )
             }
+        }
+
+        val margin = 1.5.dp.toPx()
+        val labelGap = 2.dp.toPx()
+        val markerViewport = Size(size.width, size.height - bottomOcclusionPx)
+        for ((anchor, quality) in qualityMarkers) {
+            val screen = transform.toScreen(anchor.position, zoom, pan)
+            val labelOffset = if (showLabels && anchor.region.number != null) {
+                preferredHalfHeight + labelGap
+            } else null
+            val sizes = indicatorImages.sizes(quality)
+            val index = selectQualityIndicatorSize(
+                anchor, screen, scale, labelOffset, markerViewport, margin, sizes, occupied, firstStyle.ordinal
+            )
+            if (index < 0) continue
+            val markerSize = sizes[index]
+            val position = qualityIndicatorTopLeft(screen, markerSize, labelOffset)
+            drawImage(indicatorImages[index, quality], position)
+            occupied.add(position.x, position.y, position.x + markerSize.width, position.y + markerSize.height)
         }
     }
 }
+
+private data class RegionDrawing(
+    val region: FloorRegion,
+    val path: Path,
+    val bounds: Rect,
+    val neutral: Color,
+    val selectedFill: Color
+)

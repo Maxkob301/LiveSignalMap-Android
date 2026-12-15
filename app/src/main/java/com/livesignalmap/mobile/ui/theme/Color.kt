@@ -89,12 +89,7 @@ internal val DarkColorScheme = darkColorScheme(
     inversePrimary = BrandBlue
 )
 
-internal object HeatmapColors {
-    val Good = Color(0xFF4ADE80)
-    val Medium = Color(0xFFFBBF24)
-    val Poor = Color(0xFFEF4444)
-    val NoData = Color(0xFF9CA3AF)
-}
+internal data class HeatmapColors(val high: Color, val medium: Color, val low: Color, val neutral: Color)
 
 internal data class StatusColors(val background: Color, val content: Color)
 
@@ -112,6 +107,7 @@ internal data class SignalColors(
     val selectedNavigationLabel: Color,
     val mutedOnTint: Color,
     val decorative: Color,
+    val heatmap: HeatmapColors,
     val chart: ChartColors
 )
 
@@ -122,6 +118,7 @@ internal val LightSignalColors = SignalColors(
     selectedNavigationLabel = BrandBlue,
     mutedOnTint = LightSecondaryText,
     decorative = Color(0xFF94A3B8),
+    heatmap = HeatmapColors(Color(0xFF166534), Color(0xFF854D0E), Color(0xFFB91C1C), Color(0xFF475569)),
     chart = ChartColors(
         measurements = Color(0xFF1D4ED8),
         mean = LightSecondaryText,
@@ -137,6 +134,7 @@ internal val DarkSignalColors = SignalColors(
     selectedNavigationLabel = Color.White,
     mutedOnTint = DarkSecondaryText,
     decorative = Color(0xFF6B7280),
+    heatmap = HeatmapColors(Color(0xFF4ADE80), Color(0xFFFBBF24), Color(0xFFF87171), Color(0xFF9CA3AF)),
     chart = ChartColors(
         measurements = Color(0xFF93C5FD),
         mean = DarkSecondaryText,

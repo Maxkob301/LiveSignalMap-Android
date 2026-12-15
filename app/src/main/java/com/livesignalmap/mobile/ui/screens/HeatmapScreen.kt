@@ -5,10 +5,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -37,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.livesignalmap.mobile.R
@@ -55,7 +54,6 @@ import com.livesignalmap.mobile.ui.components.HeatmapLegend
 import com.livesignalmap.mobile.ui.components.SignalLoading
 import com.livesignalmap.mobile.ui.components.SignalNotice
 import com.livesignalmap.mobile.ui.components.SignalNoticeTone
-import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
 import com.livesignalmap.mobile.ui.model.NetworkMode
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
 import com.livesignalmap.mobile.ui.theme.LocalSignalColors
@@ -90,11 +88,12 @@ internal fun HeatmapScreen(
         dismissedRegion = if (it == null) selectedRegion else null
         onRegionSelection(it)
     }
-    val regionColors = remember(wifiData, mobileData, mapRegions, selectedNetworkMode) {
-        when (selectedNetworkMode) {
-            NetworkMode.WIFI -> HeatmapColorMapper.forAggregates(wifiData, mapRegions)
-            NetworkMode.MOBILE -> HeatmapColorMapper.forAggregates(mobileData, mapRegions)
-        }
+    val qualityAnchors = remember(plan, mapRegions) {
+        if (plan == null) emptyList() else floorQualityAnchors(plan, mapRegions)
+    }
+    val activeData = if (selectedNetworkMode == NetworkMode.WIFI) wifiData else mobileData
+    val qualityMarkers = remember(qualityAnchors, activeData) {
+        qualityAnchors.withQuality(activeData)
     }
     val displayedAuditoriumId = remember(displayedRegion?.id, mapRegions) {
         mapRegions.firstOrNull { it.regionId == displayedRegion?.id }?.auditoriumId
@@ -125,6 +124,9 @@ internal fun HeatmapScreen(
                 modifier = Modifier.heightIn(max = maxHeight * 0.58f)
             )
         }
+        if (plan != null && floors.size > 1) {
+            FloorSwitcher(floors, plan.key, onFloorSelected)
+        }
         Surface(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -132,18 +134,9 @@ internal fun HeatmapScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val showSwitcher = floors.size > 1
                 val noticeHeight = maxHeight * 0.45f
-                val selectorHeight = minOf(
-                    SignalSpacing.TouchTarget * floors.size + SignalSpacing.Small,
-                    noticeHeight
-                )
                 val compact = maxWidth < 320.dp || LocalDensity.current.fontScale > 1.25f
-                val panelLimit = maxHeight * if (compact) 0.42f else 0.72f
-                val panelHeight = if (showSwitcher) {
-                    minOf(panelLimit, maxHeight - selectorHeight - SignalSpacing.Small * 2 - SignalSpacing.Tiny)
-                        .coerceAtLeast(0.dp)
-                } else panelLimit
+                val panelHeight = maxHeight * if (compact) 0.42f else 0.72f
                 if (plan == null) {
                     Box(Modifier.fillMaxSize().padding(SignalSpacing.Medium), contentAlignment = Alignment.Center) {
                         if (planLoading) {
@@ -161,30 +154,23 @@ internal fun HeatmapScreen(
                         modifier = Modifier.fillMaxSize().testTag("floor_plan"),
                         selectedRegionId = selectedRegionId,
                         bottomOcclusionPx = if (selectedRegion != null) cardHeight else 0,
-                        regionColors = regionColors,
+                        qualityMarkers = qualityMarkers,
                         onRegionSelected = changeSelection
                     )
                 }
 
-                Row(
-                    Modifier.fillMaxWidth().padding(SignalSpacing.Small),
-                    horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
+                Column(
+                    Modifier.fillMaxWidth().padding(SignalSpacing.Small)
+                        .heightIn(max = noticeHeight).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
                 ) {
-                    Column(
-                        Modifier.weight(1f).heightIn(max = noticeHeight).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
-                    ) {
-                        val notice = floorState.directory.noticeFor(selectedRegionId)
-                        if (notice != null) {
-                            AuditoriumDirectoryMessage(notice, heatmapViewModel::loadAuditoriumDirectory)
-                        } else if (floorState.directory is AuditoriumDirectoryState.Loaded && mapRegions.isEmpty()) {
-                            SignalNotice(stringResource(R.string.map_floor_no_bindings))
-                        }
-                        HeatmapStatusPanel(activeLayer, showEmpty = mapRegions.isNotEmpty(), onRetry = heatmapViewModel::loadHeatmap)
+                    val notice = floorState.directory.noticeFor(selectedRegionId)
+                    if (notice != null) {
+                        AuditoriumDirectoryMessage(notice, heatmapViewModel::loadAuditoriumDirectory)
+                    } else if (floorState.directory is AuditoriumDirectoryState.Loaded && mapRegions.isEmpty()) {
+                        SignalNotice(stringResource(R.string.map_floor_no_bindings))
                     }
-                    if (showSwitcher) {
-                        FloorSwitcher(floors, plan.key, onFloorSelected, Modifier.heightIn(max = selectorHeight))
-                    }
+                    HeatmapStatusPanel(activeLayer, showEmpty = mapRegions.isNotEmpty(), onRetry = heatmapViewModel::loadHeatmap)
                 }
 
                 key(plan.key) {
@@ -219,44 +205,60 @@ internal fun HeatmapScreen(
 private fun FloorSwitcher(
     floors: List<FloorPlanKey>,
     active: FloorPlanKey,
-    onSelect: (FloorPlanKey) -> Unit,
-    modifier: Modifier = Modifier
+    onSelect: (FloorPlanKey) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val orderedFloors = remember(floors) { floors.sortedBy { it.floor } }
+    val label = stringResource(R.string.map_floor_label)
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val textMeasurer = rememberTextMeasurer()
     Surface(
-        modifier = modifier.testTag("floor_switcher"),
+        modifier = Modifier.fillMaxWidth().testTag("floor_switcher"),
         shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainerHigh,
-        border = BorderStroke(1.dp, colors.outlineVariant),
-        shadowElevation = SignalSpacing.Tiny
+        border = BorderStroke(1.dp, colors.outlineVariant)
     ) {
-        LazyColumn(
-            modifier = Modifier.selectableGroup(),
-            state = rememberLazyListState(floors.indexOf(active).coerceAtLeast(0)),
-            contentPadding = PaddingValues(SignalSpacing.Tiny),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            items(floors, key = { it.navigationKey }) { floor ->
-                val selected = floor == active
-                val description = stringResource(R.string.map_floor_accessibility, floor.floor)
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
-                    contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
-                ) {
-                    Box(
-                        Modifier.sizeIn(minWidth = SignalSpacing.TouchTarget, minHeight = SignalSpacing.TouchTarget)
-                            .clip(MaterialTheme.shapes.small)
-                            .selectable(selected, role = Role.RadioButton, onClick = { if (!selected) onSelect(floor) })
-                            .semantics { contentDescription = description }
-                            .padding(horizontal = SignalSpacing.Tiny),
-                        contentAlignment = Alignment.Center
+        BoxWithConstraints(Modifier.padding(SignalSpacing.Tiny)) {
+            val minimum = SignalSpacing.TouchTarget * orderedFloors.size
+            val labelWidth = with(LocalDensity.current) {
+                textMeasurer.measure(label, labelStyle, softWrap = false, maxLines = 1).size.width.toDp() +
+                    SignalSpacing.Medium
+            }
+            val showLabel = maxWidth >= minimum + labelWidth
+            val scroll = maxWidth < minimum
+            val rowModifier = if (scroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()
+            Row(rowModifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                if (showLabel) {
+                    Text(
+                        label,
+                        Modifier.width(labelWidth).padding(start = SignalSpacing.Small),
+                        style = labelStyle,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+                for (floor in orderedFloors) {
+                    val selected = floor == active
+                    val description = stringResource(R.string.map_floor_accessibility, floor.floor)
+                    val item = if (scroll) Modifier.width(SignalSpacing.TouchTarget) else Modifier.weight(1f)
+                    Surface(
+                        modifier = item,
+                        shape = MaterialTheme.shapes.small,
+                        color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
                     ) {
-                        Text(
-                            stringResource(R.string.map_floor_number, floor.floor),
-                            modifier = Modifier.clearAndSetSemantics {},
-                            style = MaterialTheme.typography.titleSmall
-                        )
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget)
+                                .clip(MaterialTheme.shapes.small)
+                                .selectable(selected, role = Role.RadioButton, onClick = { if (!selected) onSelect(floor) })
+                                .semantics { contentDescription = description },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                stringResource(R.string.map_floor_number, floor.floor),
+                                modifier = Modifier.clearAndSetSemantics {},
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        }
                     }
                 }
             }

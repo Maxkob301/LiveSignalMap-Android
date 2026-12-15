@@ -4,6 +4,10 @@ import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.FloorPlan
 import com.livesignalmap.mobile.data.model.FloorPlanKey
 import com.livesignalmap.mobile.domain.model.MobileHeatmapAggregate
+import com.livesignalmap.mobile.domain.model.HeatmapAggregate
+import com.livesignalmap.mobile.ui.components.FloorQualityAnchor
+import com.livesignalmap.mobile.ui.components.FloorQualityMarker
+import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
 
 internal val FloorPlanKey.navigationKey: String
     get() = "$buildingKey:$floor"
@@ -46,6 +50,26 @@ private fun HeatmapLayerState<MobileHeatmapAggregate>.filterByOperator(
     is HeatmapLayerState.Loaded -> copy(data = data.filter { it.operator == operator })
     is HeatmapLayerState.Loading -> copy(data = data?.filter { it.operator == operator })
     is HeatmapLayerState.Failed -> copy(data = data?.filter { it.operator == operator })
+}
+
+internal fun floorQualityAnchors(
+    plan: FloorPlan,
+    bindings: List<AuditoriumMapRegionDto>
+): List<FloorQualityAnchor> {
+    val rooms = plan.regions.associateBy { it.id }
+    val preferred = compareByDescending<FloorQualityAnchor> { it.clearanceSquared }.thenBy { it.region.id }
+    return bindings.distinctBy { it.regionId }.mapNotNull { binding ->
+        val room = rooms[binding.regionId] ?: return@mapNotNull null
+        if (!room.verified || (room.type != "room" && room.type != "service")) return@mapNotNull null
+        FloorQualityAnchor.create(binding.auditoriumId, room)
+    }.groupBy { it.auditoriumId }.entries.sortedBy { it.key }.map { (_, anchors) ->
+        anchors.minWith(preferred)
+    }
+}
+
+internal fun List<FloorQualityAnchor>.withQuality(aggregates: List<HeatmapAggregate>): List<FloorQualityMarker> {
+    val byAuditorium = aggregates.distinctBy { it.auditoriumId }.associateBy { it.auditoriumId }
+    return map { anchor -> FloorQualityMarker(anchor, HeatmapColorMapper.classify(byAuditorium[anchor.auditoriumId])) }
 }
 
 internal fun auditoriumLabels(

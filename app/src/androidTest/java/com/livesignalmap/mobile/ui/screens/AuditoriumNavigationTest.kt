@@ -3,6 +3,7 @@ package com.livesignalmap.mobile.ui.screens
 import com.livesignalmap.mobile.data.MLabConsentStore
 
 import android.Manifest
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -28,8 +29,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -44,6 +49,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.unit.Density
@@ -55,6 +62,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.livesignalmap.mobile.data.FloorMapLoader
 import com.livesignalmap.mobile.BuildConfig
+import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.data.FloorGeometry
 import com.livesignalmap.mobile.data.FloorPlanCatalog
 import com.livesignalmap.mobile.data.local.AppDatabase
@@ -123,6 +131,8 @@ class AuditoriumNavigationTest {
     private lateinit var database: AppDatabase
     private lateinit var heatmap: HeatmapViewModel
     private lateinit var measurement: MeasurementViewModel
+    private val measurementTabLabel: String
+        get() = ApplicationProvider.getApplicationContext<Context>().getString(R.string.navigation_measurement)
 
     @After
     fun cleanUp() {
@@ -141,12 +151,12 @@ class AuditoriumNavigationTest {
         )
 
         selectRegion(left = true)
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         selectedRoom("185")
 
         compose.onNodeWithText("Карта").performClick()
         selectRegion(left = false)
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         selectedRoom("127")
 
         compose.onNodeWithText("Карта").performClick()
@@ -155,7 +165,7 @@ class AuditoriumNavigationTest {
 
         compose.onNodeWithText("Убрать аудиторию").performClick()
         compose.onNodeWithText("Карта").performClick()
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         compose.onNodeWithText("Измерение без аудитории").assertIsDisplayed()
     }
 
@@ -164,12 +174,12 @@ class AuditoriumNavigationTest {
         setScreen(listOf(AuditoriumMapRegionDto(42L, "STR20-F1-185", "room-a")))
 
         selectRegion(left = true)
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         selectedRoom("185")
 
         compose.onNodeWithText("Карта").performClick()
         selectRegion(left = false)
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         selectedRoom("127")
         compose.onNodeWithText("Для выбранного помещения пока нет серверного сопоставления").assertIsDisplayed()
 
@@ -183,7 +193,7 @@ class AuditoriumNavigationTest {
         setScreen(emptyList(), plan = null)
         compose.onNodeWithText("План этажа недоступен").assertIsDisplayed()
         compose.onNodeWithTag("floor_switcher").assertDoesNotExist()
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         compose.onNodeWithText("Измерение без аудитории").assertIsDisplayed()
         compose.onNodeWithText("Статистика").performClick()
         compose.onNodeWithTag("statistics_list").assertIsDisplayed()
@@ -238,7 +248,7 @@ class AuditoriumNavigationTest {
         floor(2).performClick()
         compose.onNodeWithText("На этом этаже недостаточно данных за выбранный период").assertIsDisplayed()
         saveScreenshot("multifloor-empty-floor")
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         compose.onNodeWithText("Измерение без аудитории").assertIsDisplayed()
         openHistory()
         for (label in listOf("201 (Стромынка, 20 • 1 этаж)", "201 (Стромынка, 20 • 3 этаж)", "99")) {
@@ -361,6 +371,81 @@ class AuditoriumNavigationTest {
         tapDemoRoom(plans[2])
         compose.onNodeWithText("Замеров: 11").assertIsDisplayed()
         saveScreenshot("multifloor-dark")
+    }
+
+    @Test
+    fun allNavigationTabsInLightTheme() = verifyNavigationTabs("light")
+
+    @Test
+    fun allNavigationTabsInDarkTheme() = verifyNavigationTabs("dark", dark = true)
+
+    @Test
+    fun allNavigationTabsFitAt320DpWithLargeText() = verifyNavigationTabs("compact", dark = true, compact = true)
+
+    private fun verifyNavigationTabs(variant: String, dark: Boolean = false, compact: Boolean = false) {
+        val arguments = InstrumentationRegistry.getArguments()
+        val systemMatrix = arguments.getString("navigationMatrix")
+        setScreen(
+            emptyList(), dark = dark, compact = compact, showSettings = true,
+            useSystemFontScale = systemMatrix != null
+        )
+        val tabs = listOf(
+            Triple("Карта", "Карта сети", "map"),
+            Triple(measurementTabLabel, "Измерение скорости", "measurement"),
+            Triple("Статистика", "История пока пуста", "statistics"),
+            Triple("Настройки", "Демонстрационный режим", "settings")
+        )
+        val tabRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        val expectCompact = if (systemMatrix == null) compact else {
+            compose.onAllNodes(tabRole and hasContentDescription(tabs.first().first))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        if (systemMatrix != null) {
+            println("Navigation matrix $systemMatrix $variant: compact=$expectCompact")
+        }
+        fun tabWithLabel(label: String) = compose.onNode(
+            tabRole and hasClickAction() and
+                (if (expectCompact) hasContentDescription(label) else hasText(label))
+        )
+        for ((label, title, screen) in tabs + tabs.first()) {
+            val tab = tabWithLabel(label)
+            tab.assertIsDisplayed().performClick().assertIsSelected()
+            tabs.filter { it.first != label }.forEach { tabWithLabel(it.first).assertIsNotSelected() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(title).assertIsDisplayed()
+            val bounds = tab.getUnclippedBoundsInRoot()
+            check(bounds.right - bounds.left >= 48.dp && bounds.bottom - bounds.top >= 48.dp) {
+                "$label touch bounds: $bounds"
+            }
+            val icons = compose.onAllNodes(hasTestTag("main_navigation_icon"), useUnmergedTree = true)
+            icons.assertCountEquals(tabs.size)
+            val iconTops = tabs.indices.map { icons[it].getUnclippedBoundsInRoot().top }
+            check(iconTops.distinct().size == 1) { "Navigation icons are misaligned: $iconTops" }
+            if (systemMatrix == null || screen == "map") {
+                saveScreenshot("navigation-${systemMatrix?.let { "$it-" }.orEmpty()}$variant-$screen")
+            }
+            if (expectCompact) {
+                val config = tab.fetchSemanticsNode().config
+                check(!config.contains(SemanticsActions.GetTextLayoutResult))
+                check(!config.contains(SemanticsProperties.Text))
+                continue
+            }
+            val textLayout = mutableListOf<TextLayoutResult>()
+            tab.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(textLayout) }
+            val layout = textLayout.single()
+            val labelLength = layout.layoutInput.text.length
+            val glyphsFit = (0 until labelLength).all {
+                val glyph = layout.getBoundingBox(it)
+                glyph.left >= -1f && glyph.right <= layout.size.width + 1f
+            }
+            check(layout.lineCount == 1 && !layout.didOverflowHeight && glyphsFit &&
+                layout.getLineEnd(0, visibleEnd = true) == labelLength
+            ) {
+                    "$label is clipped in $variant: size=${layout.size}, lines=${layout.lineCount}, " +
+                        "heightOverflow=${layout.didOverflowHeight}, widthOverflow=${layout.didOverflowWidth}, " +
+                        "glyphsFit=$glyphsFit, visibleEnd=${layout.getLineEnd(0, visibleEnd = true)}"
+            }
+        }
     }
 
     @Test
@@ -630,14 +715,14 @@ class AuditoriumNavigationTest {
         compose.runOnIdle { measurement.startMeasurement() }
         compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
         compose.onNodeWithText("Статистика").performClick()
-        compose.onNodeWithText("Измерения").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
         compose.onNodeWithText("Статистика").performClick()
         result.complete(SpeedTestResult(120.0, 40.0, null))
         val summary = compose.onNodeWithText("Средняя загрузка")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Средняя загрузка").fetchSemanticsNodes().isNotEmpty() }
         summary.assertIsDisplayed()
-        compose.onNode(hasText("Измерения") and hasClickAction()).performClick()
+        compose.onNode(hasText(measurementTabLabel) and hasClickAction()).performClick()
         compose.onNodeWithText("Повторить измерение").assertIsDisplayed()
     }
 
@@ -713,7 +798,8 @@ class AuditoriumNavigationTest {
         if (InstrumentationRegistry.getArguments().getString("captureDesign") != "true") return
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val node = if (name.startsWith("multifloor-dark-compact")) compose.onNodeWithTag("compact_viewport") else compose.onRoot()
+        val compact = name.startsWith("multifloor-dark-compact") || name.startsWith("navigation-compact")
+        val node = if (compact) compose.onNodeWithTag("compact_viewport") else compose.onRoot()
         val image = node.captureToImage().asAndroidBitmap()
         try {
             val output = File(instrumentation.targetContext.filesDir, "design-${name}.png")
@@ -745,7 +831,9 @@ class AuditoriumNavigationTest {
         measurementTransport: NetworkTransport = NetworkTransport.WIFI,
         systemLocale: Locale? = null,
         plans: () -> List<FloorPlan> = { listOfNotNull(plan) },
-        api: ApiService? = null
+        api: ApiService? = null,
+        showSettings: Boolean = false,
+        useSystemFontScale: Boolean = false
     ) {
         database = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext(),
@@ -797,13 +885,15 @@ class AuditoriumNavigationTest {
                     if (systemLocale != null) setLocale(systemLocale)
                 }
                 CompositionLocalProvider(
-                    LocalDensity provides Density(density.density, if (compact) 1.6f else 1f),
+                    LocalDensity provides if (useSystemFontScale) density
+                        else Density(density.density, if (compact) 1.6f else 1f),
                     LocalConfiguration provides configuration
                 ) {
                     Box(if (compact) Modifier.width(320.dp).testTag("compact_viewport") else Modifier) {
                         MainScreen(
                             plans(), heatmap, measurement,
-                            measurementNetwork
+                            measurementNetwork,
+                            onModeSelected = if (showSettings) ({}) else null
                         )
                     }
                 }

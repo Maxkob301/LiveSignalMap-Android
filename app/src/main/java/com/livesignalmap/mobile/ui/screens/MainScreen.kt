@@ -4,6 +4,10 @@ import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,10 +44,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,6 +69,7 @@ import com.livesignalmap.mobile.data.model.FloorRegion
 import com.livesignalmap.mobile.domain.model.NetworkState
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.components.SignalCard
+import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
 import com.livesignalmap.mobile.ui.statistics.StatisticsScreen
 import com.livesignalmap.mobile.ui.statistics.StatisticsViewModel
@@ -235,39 +244,85 @@ internal fun MainScreen(
 private fun MainNavigation(selectedTab: MainTab, showSettings: Boolean, onTab: (MainTab) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = colors.onPrimaryContainer,
-        selectedTextColor = colors.onSurface,
-        indicatorColor = colors.primaryContainer,
+        selectedIconColor = colors.onPrimary,
+        selectedTextColor = LocalSignalColors.current.selectedNavigationLabel,
+        indicatorColor = colors.primary,
         unselectedIconColor = colors.onSurfaceVariant,
         unselectedTextColor = colors.onSurfaceVariant
     )
-    val enlargedText = LocalDensity.current.fontScale > 1.25f
-    val statisticsTitle = stringResource(R.string.statistics_title)
-    val settingsTitle = stringResource(R.string.settings_title)
+    val density = LocalDensity.current
+    val labelStyle = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
+    val selectedLabelStyle = labelStyle.copy(fontWeight = FontWeight.SemiBold)
+    val textMeasurer = rememberTextMeasurer()
     val destinations = buildList {
-        add(Triple(MainTab.MAP, Icons.Default.Map, "Карта"))
-        add(Triple(MainTab.MEASUREMENTS, Icons.Default.Speed, "Измерения"))
-        add(Triple(MainTab.STATISTICS, Icons.Default.BarChart, statisticsTitle))
-        if (showSettings) add(Triple(MainTab.SETTINGS, Icons.Default.Settings, settingsTitle))
+        add(Triple(MainTab.MAP, Icons.Default.Map, R.string.navigation_map))
+        add(Triple(MainTab.MEASUREMENTS, Icons.Default.Speed, R.string.navigation_measurement))
+        add(Triple(MainTab.STATISTICS, Icons.Default.BarChart, R.string.statistics_title))
+        if (showSettings) add(Triple(MainTab.SETTINGS, Icons.Default.Settings, R.string.settings_title))
     }
-    NavigationBar(containerColor = colors.surface) {
-        for ((tab, icon, label) in destinations) {
-            val item: @Composable (Modifier) -> Unit = { modifier ->
-                NavigationBarItem(
-                    modifier = modifier,
-                    selected = selectedTab == tab,
-                    onClick = { onTab(tab) },
-                    icon = { Icon(icon, contentDescription = null) },
-                    label = { MainNavigationLabel(label) },
-                    colors = itemColors
-                )
+    NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val labels = destinations.map { (_, _, labelRes) -> stringResource(labelRes) }
+            val labelSizes = labels.map { label ->
+                val regular = textMeasurer.measure(label, labelStyle, softWrap = false, maxLines = 1).size
+                val selected = textMeasurer.measure(label, selectedLabelStyle, softWrap = false, maxLines = 1).size
+                IntSize(maxOf(regular.width, selected.width), maxOf(regular.height, selected.height))
             }
-            if (enlargedText) {
-                Box(Modifier.weight(if (tab == MainTab.MAP) 0.6f else 1.2f)) {
-                    item(Modifier.fillMaxWidth())
+            val itemSpacing = SignalSpacing.Small
+            val available = constraints.maxWidth - with(density) { itemSpacing.roundToPx() } * (labels.size - 1)
+            // Reserve room for the Material active indicator and the full single-line label.
+            val minWidths = with(density) {
+                labelSizes.map { maxOf(64.dp.roundToPx(), it.width + itemSpacing.roundToPx()) }
+            }
+            val required = minWidths.sum()
+            val compact = required > available
+            val equalWidth = available / labels.size
+            val useEqualWidths = compact || minWidths.all { it <= equalWidth }
+            val labelHeight = with(density) { labelSizes.maxOf { it.height }.toDp() }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+                verticalAlignment = Alignment.CenterVertically
+            ) navigationRow@{
+                destinations.forEachIndexed { index, (tab, icon, _) ->
+                    val label = labels[index]
+                    val selected = selectedTab == tab
+                    val slot = if (useEqualWidths) {
+                        Modifier.weight(1f)
+                    } else {
+                        val surplus = available - required
+                        val extraPixel = if (index < surplus % labels.size) 1 else 0
+                        val width = minWidths[index] + surplus / labels.size + extraPixel
+                        Modifier.width(with(density) { width.toDp() })
+                    }
+                    Box(slot) {
+                        this@navigationRow.NavigationBarItem(
+                            modifier = Modifier.fillMaxWidth(),
+                            selected = selected,
+                            onClick = { onTab(tab) },
+                            icon = {
+                                Icon(
+                                    icon,
+                                    contentDescription = label.takeIf { compact },
+                                    modifier = Modifier.size(SignalSpacing.Icon).testTag("main_navigation_icon")
+                                )
+                            },
+                            label = if (compact) null else {
+                                {
+                                    Box(Modifier.heightIn(min = labelHeight), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            label,
+                                            style = if (selected) selectedLabelStyle else labelStyle,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            },
+                            colors = itemColors
+                        )
+                    }
                 }
-            } else {
-                item(Modifier)
             }
         }
     }
@@ -311,15 +366,6 @@ private fun SettingsScreen(
                 Text(stringResource(R.string.mlab_no_remembered_consent))
             }
         }
-    }
-}
-
-@Composable
-private fun MainNavigationLabel(label: String) {
-    if (LocalDensity.current.fontScale > 1.25f) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), maxLines = 2)
-    } else {
-        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

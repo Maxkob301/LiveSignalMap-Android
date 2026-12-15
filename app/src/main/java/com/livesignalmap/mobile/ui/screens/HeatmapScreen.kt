@@ -50,6 +50,7 @@ import com.livesignalmap.mobile.ui.components.NetworkModeSelector
 import com.livesignalmap.mobile.ui.components.ScreenHeading
 import com.livesignalmap.mobile.ui.components.SignalLoading
 import com.livesignalmap.mobile.ui.components.SignalNotice
+import com.livesignalmap.mobile.ui.components.SignalNoticeTone
 import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
 import com.livesignalmap.mobile.ui.model.NetworkMode
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
@@ -145,7 +146,7 @@ internal fun HeatmapScreen(
                         if (planLoading) {
                             SignalLoading(stringResource(R.string.map_loading))
                         } else {
-                            SignalNotice(stringResource(R.string.map_plan_unavailable), isError = true)
+                            SignalNotice(stringResource(R.string.map_plan_unavailable), tone = SignalNoticeTone.ERROR)
                         }
                     }
                     return@BoxWithConstraints
@@ -438,7 +439,7 @@ private fun HeatmapStatusPanel(state: HeatmapLayerState<*>, showEmpty: Boolean, 
         }
         is HeatmapLayerState.Failed -> SignalNotice(
                 stringResource(if (state.data == null) R.string.map_load_failed else R.string.map_update_failed),
-                isError = true,
+                tone = SignalNoticeTone.ERROR,
                 actionLabel = stringResource(R.string.auditorium_directory_retry),
                 onAction = onRetry
             )

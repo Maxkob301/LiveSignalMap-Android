@@ -108,6 +108,8 @@ internal data class ChartColors(
 internal data class SignalColors(
     val synced: StatusColors,
     val pending: StatusColors,
+    val warning: StatusColors,
+    val selectedNavigationLabel: Color,
     val mutedOnTint: Color,
     val decorative: Color,
     val chart: ChartColors
@@ -116,6 +118,8 @@ internal data class SignalColors(
 internal val LightSignalColors = SignalColors(
     synced = StatusColors(Color(0xFFE3F4E9), Color(0xFF11623C)),
     pending = StatusColors(Color(0xFFFFEFCF), Color(0xFF754600)),
+    warning = StatusColors(Color(0xFFFFEFCF), Color(0xFF754600)),
+    selectedNavigationLabel = BrandBlue,
     mutedOnTint = LightSecondaryText,
     decorative = Color(0xFF94A3B8),
     chart = ChartColors(
@@ -129,6 +133,8 @@ internal val LightSignalColors = SignalColors(
 internal val DarkSignalColors = SignalColors(
     synced = StatusColors(Color(0xFF1A3D31), Color(0xFFA9E2C2)),
     pending = StatusColors(Color(0xFF47341C), Color(0xFFFFD992)),
+    warning = StatusColors(Color(0xFF47341C), Color(0xFFFFD992)),
+    selectedNavigationLabel = Color.White,
     mutedOnTint = DarkSecondaryText,
     decorative = Color(0xFF6B7280),
     chart = ChartColors(

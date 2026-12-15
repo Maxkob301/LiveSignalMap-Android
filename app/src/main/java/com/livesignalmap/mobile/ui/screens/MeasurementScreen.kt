@@ -59,6 +59,7 @@ import com.livesignalmap.mobile.ui.components.ScreenHeading
 import com.livesignalmap.mobile.ui.components.SignalCard
 import com.livesignalmap.mobile.ui.components.SignalLoading
 import com.livesignalmap.mobile.ui.components.SignalNotice
+import com.livesignalmap.mobile.ui.components.SignalNoticeTone
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.measurement.SpeedTestState
 import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
@@ -282,7 +283,7 @@ internal fun MeasurementControls(
 
                 val savedStatus = state.savedStatus
                 if (savedStatus == null) {
-                    SignalNotice(stringResource(R.string.measurement_save_unconfirmed), isError = true)
+                    SignalNotice(stringResource(R.string.measurement_save_unconfirmed), tone = SignalNoticeTone.ERROR)
                 } else {
                     MeasurementStatus(savedStatus, stringResource(R.string.measurement_saved, syncStatusText(savedStatus)))
                 }
@@ -292,7 +293,7 @@ internal fun MeasurementControls(
         }
         is SpeedTestState.Error -> {
             SignalCard {
-                SignalNotice(state.message, isError = true)
+                SignalNotice(state.message, tone = SignalNoticeTone.ERROR)
                 MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
             }
         }
@@ -301,7 +302,7 @@ internal fun MeasurementControls(
             val wait = if (minutes < 60) stringResource(R.string.measurement_quota_minutes, minutes)
                 else stringResource(R.string.measurement_quota_hours_minutes, minutes / 60, minutes % 60)
             SignalCard {
-                SignalNotice(stringResource(R.string.measurement_quota_reached, wait))
+                SignalNotice(stringResource(R.string.measurement_quota_reached, wait), tone = SignalNoticeTone.WARNING)
                 MeasurementAction(stringResource(R.string.measurement_again), canStart, onStart)
             }
         }

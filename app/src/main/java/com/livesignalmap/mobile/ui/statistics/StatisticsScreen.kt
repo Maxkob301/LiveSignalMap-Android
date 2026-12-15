@@ -75,7 +75,7 @@ internal fun StatisticsScreen(
 
             when {
                 state == StatisticsState.Failed -> item {
-                    SignalNotice(stringResource(R.string.measurement_history_unavailable), isError = true,
+                    SignalNotice(stringResource(R.string.measurement_history_unavailable), tone = SignalNoticeTone.ERROR,
                         actionLabel = "Повторить", onAction = model::retry)
                 }
                 data == null -> item { SignalLoading("Загрузка измерений…") }
@@ -97,7 +97,7 @@ internal fun StatisticsScreen(
                     }
                 }
                 historyTab -> {
-                    if (retryFailed) item { SignalNotice(stringResource(R.string.measurement_retry_schedule_failed), isError = true) }
+                    if (retryFailed) item { SignalNotice(stringResource(R.string.measurement_retry_schedule_failed), tone = SignalNoticeTone.ERROR) }
                     items(data.history, key = { it.id }) { row ->
                         MeasurementHistoryRow(row, locale, formatter, row.auditoriumId?.let(auditoriumLabels::get)) {
                             measurement.retryMeasurementSync(row)

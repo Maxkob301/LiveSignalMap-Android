@@ -52,7 +52,7 @@ internal fun MeasurementPeriodSelector(
     }
 }
 
-private fun MeasurementPeriod.label() = when (this) {
+internal fun MeasurementPeriod.label() = when (this) {
     MeasurementPeriod.LAST_24_HOURS -> R.string.map_period_24_hours
     MeasurementPeriod.LAST_7_DAYS -> R.string.map_period_7_days
     MeasurementPeriod.LAST_30_DAYS -> R.string.map_period_30_days

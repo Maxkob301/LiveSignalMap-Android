@@ -35,10 +35,7 @@
     <string name="map_empty_period">На этом этаже недостаточно данных за выбранный период</string>
     <string name="map_count">Замеров: %1$d</string>
     <string name="map_installations">Установок приложения: %1$d</string>
-    <string name="map_download">Медианная загрузка: %1$s</string>
-    <string name="map_upload">Медианная отдача: %1$s</string>
     <string name="map_speed_value">%1$s Мбит/с</string>
-    <string name="map_ping">Медианная задержка: %1$s</string>
     <string name="map_heading">Карта сети</string>
     <string name="map_operator_filter">Мобильный оператор</string>
     <string name="map_all_operators">Все операторы</string>
@@ -59,6 +56,17 @@
     <string name="map_floor_no_bindings">Для этого этажа нет серверных привязок</string>
     <string name="map_plan_unavailable">План этажа недоступен</string>
     <string name="map_room">Помещение %1$s</string>
+    <string name="map_card_medians">Медианные значения</string>
+    <string name="map_card_download">Скорость скачивания</string>
+    <string name="map_card_upload">Скорость отдачи</string>
+    <string name="map_card_latency">Задержка</string>
+    <string name="map_card_quality_high">Высокое качество</string>
+    <string name="map_card_quality_medium">Среднее качество</string>
+    <string name="map_card_quality_low">Низкое качество</string>
+    <string name="map_card_rssi_show">Показать уровень сигнала (RSSI)</string>
+    <string name="map_card_rssi_hide">Скрыть уровень сигнала (RSSI)</string>
+    <string name="map_card_rssi_value">Медианный RSSI: %1$s дБм</string>
+    <string name="map_card_measure">Измерить скорость</string>
     <string name="map_close_room">Закрыть</string>
     <string name="map_no_measurements">Нет данных</string>
     <string name="measurement_heading">Измерение скорости</string>
@@ -84,7 +92,6 @@
     <string name="measurement_auditorium">Аудитория: %1$s</string>
     <string name="measurement_auditorium_location">%1$s (%2$s • %3$d этаж)</string>
     <string name="measurement_started_at">Начало измерения (UTC): %1$s</string>
-    <string name="measurement_open_for_auditorium">Перейти к измерению</string>
     <string name="measurement_selected_auditorium">Аудитория для нового замера: %1$s</string>
     <string name="measurement_without_auditorium">Измерение без аудитории</string>
     <string name="measurement_unnamed_room">Помещение без номера</string>

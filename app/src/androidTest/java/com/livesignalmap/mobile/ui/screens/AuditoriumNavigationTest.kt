@@ -180,7 +180,7 @@ class AuditoriumNavigationTest {
         selectedRoom("127")
 
         compose.onNodeWithText("Карта").performClick()
-        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.onNodeWithText("Измерить скорость").performClick()
         selectedRoom("127")
 
         compose.onNodeWithText("Убрать аудиторию").performClick()
@@ -204,7 +204,7 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText("Для выбранного помещения пока нет серверного сопоставления").assertIsDisplayed()
 
         compose.onNodeWithText("Карта").performClick()
-        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.onNodeWithText("Измерить скорость").performClick()
         selectedRoom("127")
     }
 
@@ -252,38 +252,42 @@ class AuditoriumNavigationTest {
         waitForRequests(requests, 5)
         saveScreenshot("multifloor-light")
         tapDemoRoom(plans[0])
-        compose.onNodeWithText("Замеров: 4").assertIsDisplayed()
-        compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
+        cardText("Замеров: 7").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Оператор А").assertDoesNotExist()
         saveScreenshot("multifloor-selected-room")
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        networkTab("Мобильная сеть", card = true).performScrollTo().performClick().assertIsSelected()
+        networkTab("Мобильная сеть").assertIsSelected()
+        cardText("Замеров: 4").performScrollTo().assertIsDisplayed()
         operatorControl().assertIsDisplayed()
         operatorControl().performClick()
         operatorOption("Все операторы").assertIsSelected()
         saveScreenshot("stage3a-operator-menu-light", window = true)
         operatorOption("Оператор А").performClick()
-        compose.onNode(hasText("Оператор А") and hasAnyAncestor(hasTestTag("auditorium_card"))).assertIsDisplayed()
-        compose.onNodeWithText("Замеров: 4").assertIsDisplayed()
+        cardText("Оператор А").performScrollTo().assertIsDisplayed()
+        cardText("Замеров: 4").performScrollTo().assertIsDisplayed()
         saveScreenshot("stage3a-mobile-card-light")
-        compose.onNode(hasText("Wi-Fi") and hasClickAction()).performClick().assertIsSelected()
+        networkTab("Wi-Fi").performClick().assertIsSelected()
+        networkTab("Wi-Fi", card = true).performScrollTo().assertIsSelected()
         operatorControl().assertDoesNotExist()
-        compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        cardText("Замеров: 7").performScrollTo().assertIsDisplayed()
+        networkTab("Мобильная сеть").performClick()
 
         floor(3).performClick().assertIsSelected()
         compose.onNodeWithText("Стромынка, 20 • 3 этаж").assertIsDisplayed()
         compose.onNodeWithText("Помещение 201").assertDoesNotExist()
         compose.onNodeWithText("Последние 7 дней").assertIsDisplayed()
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).assertIsSelected()
+        networkTab("Мобильная сеть").assertIsSelected()
         saveScreenshot("multifloor-selected-floor")
         tapDemoRoom(plans[2])
         assertEquals("Оператор А", heatmap.uiState.value.selectedOperator)
-        compose.onNodeWithText("Нет данных").assertIsDisplayed()
+        cardText("Нет данных").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Замеров: 11").assertDoesNotExist()
         selectOperatorThroughUi("Все операторы")
-        compose.onNodeWithText("Замеров: 11").assertIsDisplayed()
+        cardText("Замеров: 11").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Оператор А").assertDoesNotExist()
-        compose.onNodeWithText("Замеров: 9").assertIsDisplayed()
+        networkTab("Wi-Fi", card = true).performScrollTo().performClick()
+        cardText("Замеров: 9").performScrollTo().assertIsDisplayed()
+        networkTab("Мобильная сеть", card = true).performScrollTo().performClick()
 
         floor(2).performClick()
         compose.onNodeWithText("На этом этаже недостаточно данных за выбранный период").assertIsDisplayed()
@@ -307,7 +311,7 @@ class AuditoriumNavigationTest {
         val plans = demoPlans()
         setScreen(emptyList(), plans = { plans }, api = multifloorApi(requests))
         waitForDirectory()
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        networkTab("Мобильная сеть").performClick()
         val overall = cameraImage()
         selectOperatorThroughUi("Оператор А")
         val filtered = cameraImage()
@@ -318,9 +322,10 @@ class AuditoriumNavigationTest {
         tapDemoRoom(plans[0])
         val resources = compose.activity.resources
         val speed = formatMeasurementValue(12.0, resources.configuration.locales[0])
-        val metric = resources.getString(R.string.map_download, resources.getString(R.string.map_speed_value, speed))
-        compose.onNodeWithText(metric).assertIsDisplayed()
-        compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
+        cardText(resources.getString(R.string.map_speed_value, speed)).performScrollTo().assertIsDisplayed()
+        networkTab("Wi-Fi", card = true).performScrollTo().performClick()
+        cardText("Замеров: 7").performScrollTo().assertIsDisplayed()
+        networkTab("Мобильная сеть", card = true).performScrollTo().performClick()
         floor(3).performClick()
         selectOperatorThroughUi("Все операторы")
         zoomDemoMap()
@@ -340,6 +345,38 @@ class AuditoriumNavigationTest {
     }
 
     @Test
+    fun auditoriumCardShowsZeroSpeedAndAnOperatorWithNoDataOnAnotherFloor() {
+        val requests = ConcurrentLinkedQueue<String>()
+        val plans = demoPlans()
+        val api = multifloorApi(requests, mobileReadings = {
+            listOf(demoReading(11, 0, 4, "Оператор А"), demoReading(33, 87, 5))
+        })
+        setScreen(emptyList(), plans = { plans }, api = api)
+        waitForDirectory()
+        networkTab("Мобильная сеть").performClick()
+        selectOperatorThroughUi("Оператор А")
+        tapDemoRoom(plans[0])
+        val resources = compose.activity.resources
+        val zero = formatMeasurementValue(0.0, resources.configuration.locales[0])
+        cardText(resources.getString(R.string.map_speed_value, zero)).performScrollTo().assertIsDisplayed()
+        cardText("Низкое качество").performScrollTo().assertIsDisplayed()
+        cardText("Замеров: 4").performScrollTo().assertIsDisplayed()
+        cardText("Установок приложения: 3").performScrollTo().assertIsDisplayed()
+        val card = compose.onNodeWithTag("auditorium_card")
+        val filledHeight = card.getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        floor(3).performClick().assertIsSelected()
+        tapDemoRoom(plans[2])
+        cardText("Оператор А").performScrollTo().assertIsDisplayed()
+        cardText("Нет данных").performScrollTo().assertIsDisplayed()
+        val emptyHeight = card.getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        check(filledHeight - emptyHeight >= 72.dp)
+        val emptyScroll = compose.onNodeWithTag("auditorium_card_scroll").fetchSemanticsNode()
+        assertEquals(0f, emptyScroll.config[SemanticsProperties.VerticalScrollAxisRange].maxValue())
+        assertEquals(3, requests.size)
+        saveScreenshot("stage3c-no-data")
+    }
+
+    @Test
     fun compactOperatorMenuPreservesSelectionOnFailureAndRestoresEachAppMode() {
         val requests = ConcurrentLinkedQueue<String>()
         val plans = demoPlans()
@@ -351,26 +388,35 @@ class AuditoriumNavigationTest {
         setScreen(
             emptyList(), plans = { plans }, api = multifloorApi(requests, mobileReadings = results::get),
             dark = true, compact = true, appMode = mode,
+            useSystemFontScale = compose.activity.resources.configuration.fontScale == 1.6f,
             demoSource = DemoHeatmapSource { "D1\t201\tstr20-f1-main\tstr20-f1-corridor" }
         )
         waitForDirectory()
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        networkTab("Мобильная сеть").performClick()
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction())
+        networkTab("Мобильная сеть")
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val label = layouts.single()
         check(label.lineCount == 1 || label.getLineEnd(0, visibleEnd = true) == "Мобильная".length)
         saveScreenshot("stage3a-compact-mobile-dark")
-        val period = compose.onNodeWithText("Последние 30 дней")
+        val period = compose.onNode(hasText("Последние 30 дней") and hasClickAction())
         check(period.fetchSemanticsNode().boundsInRoot.bottom <= operatorControl().fetchSemanticsNode().boundsInRoot.top)
         operatorControl().performClick()
         operatorOption(longOperator).performScrollTo().assertIsDisplayed().performClick()
         operatorControl().assertIsDisplayed()
         assertEquals(longOperator, heatmap.uiState.value.selectedOperator)
         tapDemoRoom(plans[0])
+        val compactScroll = compose.onNodeWithTag("auditorium_card_scroll").fetchSemanticsNode()
+        check(compactScroll.config[SemanticsProperties.VerticalScrollAxisRange].maxValue() > 0f)
+        saveScreenshot("stage3c-compact-header")
+        val compactMobileTab = networkTab("Мобильная сеть", card = true).performScrollTo().assertIsDisplayed()
+        val target = compactMobileTab.getUnclippedBoundsInRoot()
+        check(target.right - target.left >= 48.dp && target.bottom - target.top >= 48.dp)
         compose.onNode(hasText("Замеров: 3") and hasAnyAncestor(hasTestTag("auditorium_card")))
             .performScrollTo().assertIsDisplayed()
-        saveScreenshot("stage3a-compact-card-dark")
+        val compactMeasure = cardText("Измерить скорость").assertIsDisplayed().getUnclippedBoundsInRoot()
+        check(compactMeasure.bottom - compactMeasure.top >= 48.dp)
+        saveScreenshot("stage3c-compact-metrics")
 
         results.set(null)
         compose.onNodeWithContentDescription("Обновить тепловую карту").performClick()
@@ -385,7 +431,7 @@ class AuditoriumNavigationTest {
         compose.onNode(hasText("Замеров: 3") and hasAnyAncestor(hasTestTag("auditorium_card")))
             .performScrollTo().assertIsDisplayed()
         val beforeZoom = cameraImage()
-        zoomDemoMap()
+        zoomDemoMap(verticalFraction = 0.35f)
         val afterZoom = cameraImage()
         try {
             check(!beforeZoom.sameAs(afterZoom)) { "The map must remain interactive with the card and cache error visible" }
@@ -393,6 +439,11 @@ class AuditoriumNavigationTest {
             beforeZoom.recycle()
             afterZoom.recycle()
         }
+        val close = compose.onNodeWithContentDescription("Закрыть").performScrollTo().assertIsDisplayed()
+        val closeTarget = close.getUnclippedBoundsInRoot()
+        check(closeTarget.right - closeTarget.left >= 48.dp && closeTarget.bottom - closeTarget.top >= 48.dp)
+        close.performClick()
+        compose.onNodeWithTag("auditorium_card").assertDoesNotExist()
 
         results.set(overall + demoReading(11, 12, 3, longOperator))
         val beforeDemo = requests.size
@@ -468,7 +519,7 @@ class AuditoriumNavigationTest {
         setScreen(emptyList(), plans = { plans }, api = multifloorApi(ConcurrentLinkedQueue()), measure = { result.await() })
         waitForDirectory()
         tapDemoRoom(plans[0])
-        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.onNodeWithText("Измерить скорость").performClick()
         selectedRoom("201 (Стромынка, 20 • 1 этаж)")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val packageName = instrumentation.targetContext.packageName
@@ -479,7 +530,7 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText("Карта").performClick()
         floor(3).performClick()
         tapDemoRoom(plans[2])
-        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.onNodeWithText("Измерить скорость").performClick()
         selectedRoom("201 (Стромынка, 20 • 3 этаж)")
         compose.onNodeWithText("Выполняется измерение…").assertIsDisplayed()
         result.complete(SpeedTestResult(120.0, 40.0, null))
@@ -520,9 +571,9 @@ class AuditoriumNavigationTest {
         check(!beforePan.sameAs(afterPan)) { "The map must move while the card stays open" }
         beforePan.recycle()
         afterPan.recycle()
-        for (text in listOf("Замеров: 9", "Замеров: 11")) {
-            compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
-        }
+        cardText("Замеров: 9").performScrollTo().assertIsDisplayed()
+        networkTab("Мобильная сеть", card = true).performScrollTo().performClick()
+        cardText("Замеров: 11").performScrollTo().assertIsDisplayed()
         saveScreenshot("multifloor-dark-compact-scrolled")
         floor(2).performClick().assertIsSelected()
         compose.onNodeWithTag("auditorium_card").assertDoesNotExist()
@@ -535,7 +586,8 @@ class AuditoriumNavigationTest {
         waitForDirectory()
         floor(3).performClick()
         tapDemoRoom(plans[2])
-        compose.onNodeWithText("Замеров: 11").assertIsDisplayed()
+        networkTab("Мобильная сеть", card = true).performScrollTo().performClick()
+        cardText("Замеров: 11").performScrollTo().assertIsDisplayed()
         saveScreenshot("multifloor-dark")
     }
 
@@ -557,7 +609,7 @@ class AuditoriumNavigationTest {
         val room = checkNotNull(state.wifi.data?.single { it.auditoriumId == anchor.auditoriumId })
         val resources = compose.activity.resources
         val speed = formatMeasurementValue(checkNotNull(room.medianDownloadSpeed), resources.configuration.locales[0])
-        val wifiMetric = resources.getString(R.string.map_download, resources.getString(R.string.map_speed_value, speed))
+        val wifiMetric = resources.getString(R.string.map_speed_value, speed)
         floor(2).performClick()
         val legend = compose.onNodeWithContentDescription("Легенда качества сети")
         legend.performClick().assertIsOn()
@@ -585,8 +637,9 @@ class AuditoriumNavigationTest {
         check(state.directory.mappings.none { it.regionId == unbound.id })
         tapRoom(third, unbound)
         compose.onNodeWithText("Помещение без номера").assertIsDisplayed()
+        cardText("Для выбранного помещения пока нет серверного сопоставления").performScrollTo().assertIsDisplayed()
         saveScreenshot("stage3b-unbound-selected")
-        compose.onNodeWithText("Перейти к измерению").performScrollTo().performClick()
+        compose.onNodeWithText("Измерить скорость").performClick()
         compose.onNodeWithText("Измерение скорости").assertIsDisplayed()
         compose.onNodeWithText("Аудитория для нового замера: Помещение без номера").assertIsDisplayed()
         assertEquals(0, requests.size)
@@ -596,7 +649,7 @@ class AuditoriumNavigationTest {
     fun realDemoMobileAndLegendAtLargeFontSize() {
         val requests = ConcurrentLinkedQueue<String>()
         val plans = openRealDemoMap(dark = true, requests = requests, compact = true)
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        networkTab("Мобильная сеть").performClick()
         floor(2).performClick()
         operatorControl().performClick()
         operatorOption("Все операторы").assertIsSelected()
@@ -970,20 +1023,23 @@ class AuditoriumNavigationTest {
         for (region in segments.take(2)) {
             tapRoom(second, region)
             compose.onNodeWithText("Помещение №6").assertIsDisplayed()
-            compose.onAllNodesWithText("Замеров: 3").assertCountEquals(2)
-            compose.onNodeWithContentDescription("Закрыть").performClick()
+            cardText("Замеров: 3").performScrollTo().assertIsDisplayed()
+            networkTab("Мобильная сеть", card = true).performScrollTo().performClick()
+            cardText("Замеров: 3").performScrollTo().assertIsDisplayed()
+            networkTab("Wi-Fi", card = true).performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Закрыть").performScrollTo().performClick()
             compose.onNodeWithTag("floor_plan").performTouchInput {
                 swipe(center, center + Offset(0f, height * 0.18f))
             }
         }
         tapRoom(second, segments.first())
         saveScreenshot("confirmed-$theme-wifi")
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        networkTab("Мобильная сеть").performClick()
         compose.onNodeWithText("Synthetic").assertDoesNotExist()
         compose.runOnIdle { heatmap.selectOperator("Synthetic") }
-        compose.onNodeWithText("Synthetic").performScrollTo().assertIsDisplayed()
+        cardText("Synthetic").performScrollTo().assertIsDisplayed()
         saveScreenshot("confirmed-$theme-mobile")
-        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.onNodeWithText("Измерить скорость").performClick()
         selectedRoom("№6 (Стромынка, 20 • 2 этаж)")
         instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName,
             Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -1037,7 +1093,7 @@ class AuditoriumNavigationTest {
         floor(2).performClick()
         compose.onNodeWithText("Для этого этажа нет серверных привязок").assertIsDisplayed()
         compose.onNodeWithText("На этом этаже недостаточно данных за выбранный период").assertDoesNotExist()
-        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        networkTab("Мобильная сеть").performClick()
         compose.onNodeWithText("Не удалось загрузить измерения").assertIsDisplayed()
         floor(3).performClick()
         compose.onNodeWithText("Для этого этажа нет серверных привязок").assertDoesNotExist()
@@ -1143,14 +1199,30 @@ class AuditoriumNavigationTest {
         saveScreenshot("overview-$variant")
         selectMappedRoom(regions, auditorium)
         compose.onNodeWithText("Помещение 128").assertIsDisplayed()
-        compose.onAllNodesWithText("Замеров: 3").assertCountEquals(2)
-        compose.onNodeWithText("Медианная задержка: Нет данных").assertIsDisplayed()
-        val mobileSelector = compose.onNode(hasText("Мобильная сеть") and hasClickAction())
-        mobileSelector.performClick().assertIsSelected()
+        cardText("Медианные значения").assertIsDisplayed()
+        cardText("Скорость скачивания").assertIsDisplayed()
+        cardText("Скорость отдачи").assertIsDisplayed()
+        cardText("Замеров: 3").assertIsDisplayed()
+        val installations = cardText("Установок приложения: 2").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val viewport = compose.onNodeWithTag("auditorium_card_scroll").getUnclippedBoundsInRoot()
+        check(installations.bottom <= viewport.bottom)
+        saveScreenshot("stage3c-wifi-$variant")
+        cardText("Показать уровень сигнала (RSSI)").performScrollTo().performClick()
+        val rssi = formatMeasurementValue(-55.0, compose.activity.resources.configuration.locales[0])
+        cardText("Медианный RSSI: $rssi дБм").performScrollTo().assertIsDisplayed()
+        cardText("Скрыть уровень сигнала (RSSI)").performScrollTo().performClick()
+        networkTab("Мобильная сеть", card = true).performScrollTo().performClick().assertIsSelected()
+        networkTab("Мобильная сеть").assertIsSelected()
+        cardText("Замеров: 3").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Нет данных") and hasAnyAncestor(hasTestTag("card_latency_value")))
+            .performScrollTo().assertIsDisplayed()
+        cardText("Помещение 128").performScrollTo()
+        saveScreenshot("stage3c-mobile-$variant")
         saveScreenshot("map-$variant")
-        compose.onNodeWithText("Перейти к измерению").performClick()
+        compose.onNodeWithText("Измерить скорость").performClick()
         selectedRoom("128")
         compose.onNodeWithText("Начать измерение").assertIsDisplayed()
+        check(measurement.speedTestState.value is SpeedTestState.Idle)
         saveScreenshot("measurement-$variant")
         openHistory()
         compose.onNodeWithTag("statistics_list").performScrollToNode(hasText("Повторить отправку"))
@@ -1260,7 +1332,7 @@ class AuditoriumNavigationTest {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val compact = name.startsWith("multifloor-dark-compact") || name.startsWith("navigation-compact") ||
-            name.startsWith("stage3a-compact") || name.startsWith("stage3b-compact")
+            name.startsWith("stage3a-compact") || name.startsWith("stage3b-compact") || name.startsWith("stage3c-compact")
         val node = if (compact) compose.onNodeWithTag("compact_viewport") else compose.onRoot()
         val image = if (window) checkNotNull(instrumentation.uiAutomation.takeScreenshot())
             else node.captureToImage().asAndroidBitmap()
@@ -1472,12 +1544,20 @@ class AuditoriumNavigationTest {
         }
     }
 
-    private fun zoomDemoMap() {
+    private fun zoomDemoMap(verticalFraction: Float = 0.5f) {
         compose.onNodeWithTag("floor_plan").performTouchInput {
-            pinch(center - Offset(width * 0.12f, 0f), center - Offset(width * 0.32f, 0f),
-                center + Offset(width * 0.12f, 0f), center + Offset(width * 0.32f, 0f))
+            val focus = Offset(center.x, height * verticalFraction)
+            pinch(focus - Offset(width * 0.12f, 0f), focus - Offset(width * 0.32f, 0f),
+                focus + Offset(width * 0.12f, 0f), focus + Offset(width * 0.32f, 0f))
         }
     }
+
+    private fun cardText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("auditorium_card")))
+
+    private fun networkTab(text: String, card: Boolean = false) = compose.onNode(
+        hasText(text) and hasClickAction() and
+            hasAnyAncestor(hasTestTag(if (card) "card_network_selector" else "map_network_selector"))
+    )
 
     private fun cameraImage(): Bitmap {
         val image = compose.onNodeWithTag("floor_plan").captureToImage().asAndroidBitmap()

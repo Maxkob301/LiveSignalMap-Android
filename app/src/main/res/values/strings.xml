@@ -40,6 +40,16 @@
     <string name="map_speed_value">%1$s Мбит/с</string>
     <string name="map_ping">Медианная задержка: %1$s</string>
     <string name="map_heading">Карта сети</string>
+    <string name="map_operator_filter">Мобильный оператор</string>
+    <string name="map_all_operators">Все операторы</string>
+    <string name="map_legend_title">Легенда качества сети</string>
+    <string name="map_legend_expanded">Легенда раскрыта</string>
+    <string name="map_legend_collapsed">Легенда свёрнута</string>
+    <string name="map_legend_metric">Заливка аудиторий по медианной скорости скачивания</string>
+    <string name="map_legend_high">Высокая: от 50 Мбит/с</string>
+    <string name="map_legend_medium">Средняя: от 20 до 50 Мбит/с, не включая 50</string>
+    <string name="map_legend_low">Низкая: от 0 до 20 Мбит/с, не включая 20</string>
+    <string name="map_legend_no_data">Без цветовой заливки: нет валидного значения</string>
     <string name="map_building_stromynka">Стромынка, 20</string>
     <string name="map_building_floor">%1$s • %2$d этаж</string>
     <string name="map_floor_accessibility">%1$d этаж</string>

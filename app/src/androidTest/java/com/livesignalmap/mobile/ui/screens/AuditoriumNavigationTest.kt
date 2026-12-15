@@ -25,10 +25,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.SemanticsMatcher
@@ -63,6 +65,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.livesignalmap.mobile.data.FloorMapLoader
 import com.livesignalmap.mobile.BuildConfig
 import com.livesignalmap.mobile.R
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.AppModeStore
 import com.livesignalmap.mobile.data.FloorGeometry
 import com.livesignalmap.mobile.data.FloorPlanCatalog
 import com.livesignalmap.mobile.data.local.AppDatabase
@@ -77,6 +81,7 @@ import com.livesignalmap.mobile.data.model.WifiHeatmapDto
 import com.livesignalmap.mobile.data.network.ApiService
 import com.livesignalmap.mobile.data.network.MeasurementApi
 import com.livesignalmap.mobile.data.repository.HeatmapRepository
+import com.livesignalmap.mobile.data.repository.DemoHeatmapSource
 import com.livesignalmap.mobile.data.repository.MeasurementRepository
 import com.livesignalmap.mobile.data.sync.MeasurementServerQuota
 import com.livesignalmap.mobile.data.sync.MeasurementSender
@@ -114,6 +119,7 @@ import java.io.File
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -213,6 +219,19 @@ class AuditoriumNavigationTest {
         val ordered = (3 downTo 1).map { floor(it).fetchSemanticsNode().boundsInRoot.top }
         assertEquals(ordered.sorted(), ordered)
         assertEquals(3, requests.size)
+        operatorControl().assertDoesNotExist()
+        val legend = compose.onNodeWithContentDescription("Легенда качества сети")
+        val legendMetric = compose.onNodeWithText("Заливка аудиторий по медианной скорости скачивания")
+        legendMetric.assertDoesNotExist()
+        saveScreenshot("stage3a-wifi-light")
+        legend.performClick().assertIsOn()
+        legendMetric.assertIsDisplayed()
+        compose.onNodeWithText("Низкая: от 0 до 20 Мбит/с, не включая 20").assertIsDisplayed()
+        compose.onNodeWithText("Без цветовой заливки: нет валидного значения").assertIsDisplayed()
+        compose.onNodeWithTag("floor_plan").assertIsDisplayed()
+        saveScreenshot("stage3a-legend-light")
+        legend.performClick().assertIsOff()
+        legendMetric.assertDoesNotExist()
 
         compose.onNodeWithText("Последние 30 дней").performClick()
         compose.onNodeWithText("Последние 7 дней").performClick()
@@ -223,10 +242,17 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
         compose.onNodeWithText("Оператор А").assertDoesNotExist()
         saveScreenshot("multifloor-selected-room")
-        compose.runOnIdle { heatmap.selectOperator("Оператор А") }
-        compose.onNodeWithText("Оператор А").assertIsDisplayed()
         compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        operatorControl().assertIsDisplayed()
+        operatorControl().performClick()
+        operatorOption("Все операторы").assertIsSelected()
+        saveScreenshot("stage3a-operator-menu-light", window = true)
+        operatorOption("Оператор А").performClick()
+        compose.onNode(hasText("Оператор А") and hasAnyAncestor(hasTestTag("auditorium_card"))).assertIsDisplayed()
+        compose.onNodeWithText("Замеров: 4").assertIsDisplayed()
+        saveScreenshot("stage3a-mobile-card-light")
         compose.onNode(hasText("Wi-Fi") and hasClickAction()).performClick().assertIsSelected()
+        operatorControl().assertDoesNotExist()
         compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
         compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
 
@@ -240,7 +266,7 @@ class AuditoriumNavigationTest {
         assertEquals("Оператор А", heatmap.uiState.value.selectedOperator)
         compose.onNodeWithText("Нет данных").assertIsDisplayed()
         compose.onNodeWithText("Замеров: 11").assertDoesNotExist()
-        compose.runOnIdle { heatmap.selectOperator(null) }
+        selectOperatorThroughUi("Все операторы")
         compose.onNodeWithText("Замеров: 11").assertIsDisplayed()
         compose.onNodeWithText("Оператор А").assertDoesNotExist()
         compose.onNodeWithText("Замеров: 9").assertIsDisplayed()
@@ -259,6 +285,129 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText("Карта").performClick()
         floor(2).assertIsSelected()
         assertEquals(5, requests.size)
+    }
+
+    @Test
+    fun operatorChangesKeepCameraAndUseTheSameLayerAsTheRoomCard() {
+        val requests = ConcurrentLinkedQueue<String>()
+        val plans = demoPlans()
+        setScreen(emptyList(), plans = { plans }, api = multifloorApi(requests))
+        waitForDirectory()
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        val overall = cameraImage()
+        selectOperatorThroughUi("Оператор А")
+        val filtered = cameraImage()
+        check(!overall.sameAs(filtered)) { "The operator has a different quality band on the map" }
+        tapDemoRoom(plans[0])
+        val resources = compose.activity.resources
+        val speed = formatMeasurementValue(12.0, resources.configuration.locales[0])
+        val metric = resources.getString(R.string.map_download, resources.getString(R.string.map_speed_value, speed))
+        compose.onNodeWithText(metric).assertIsDisplayed()
+        compose.onNodeWithText("Замеров: 7").assertIsDisplayed()
+        floor(3).performClick()
+        selectOperatorThroughUi("Все операторы")
+        zoomDemoMap()
+        val zoomed = cameraImage()
+        val maps = listOf(overall, filtered, zoomed)
+        try {
+            selectOperatorThroughUi("Оператор В")
+            floor(3).assertIsSelected()
+            selectOperatorThroughUi("Все операторы")
+            cameraImage().let { restored ->
+                try { check(zoomed.sameAs(restored)) } finally { restored.recycle() }
+            }
+            assertEquals(3, requests.size)
+        } finally {
+            maps.forEach(Bitmap::recycle)
+        }
+    }
+
+    @Test
+    fun compactOperatorMenuPreservesSelectionOnFailureAndRestoresEachAppMode() {
+        val requests = ConcurrentLinkedQueue<String>()
+        val plans = demoPlans()
+        val mode = AppModeStore()
+        val longOperator = "Оператор с длинным названием мобильной сети"
+        val overall = listOf(demoReading(11, 38, 4))
+        val options = (1..9).map { demoReading(11, 12, 3, "Оператор $it") }
+        val results = AtomicReference<List<String>?>(overall + options + demoReading(11, 12, 3, longOperator))
+        setScreen(
+            emptyList(), plans = { plans }, api = multifloorApi(requests, mobileReadings = results::get),
+            dark = true, compact = true, appMode = mode,
+            demoSource = DemoHeatmapSource { "D1\t201\tstr20-f1-main\tstr20-f1-corridor" }
+        )
+        waitForDirectory()
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction()).performClick()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText("Мобильная сеть") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val label = layouts.single()
+        check(label.lineCount == 1 || label.getLineEnd(0, visibleEnd = true) == "Мобильная".length)
+        saveScreenshot("stage3a-compact-mobile-dark")
+        val period = compose.onNodeWithText("Последние 30 дней")
+        check(period.fetchSemanticsNode().boundsInRoot.bottom <= operatorControl().fetchSemanticsNode().boundsInRoot.top)
+        operatorControl().performClick()
+        operatorOption(longOperator).performScrollTo().assertIsDisplayed().performClick()
+        operatorControl().assertIsDisplayed()
+        assertEquals(longOperator, heatmap.uiState.value.selectedOperator)
+        tapDemoRoom(plans[0])
+        compose.onNode(hasText("Замеров: 3") and hasAnyAncestor(hasTestTag("auditorium_card")))
+            .performScrollTo().assertIsDisplayed()
+        saveScreenshot("stage3a-compact-card-dark")
+
+        results.set(null)
+        compose.onNodeWithContentDescription("Обновить тепловую карту").performClick()
+        compose.waitUntil(5_000) { heatmap.uiState.value.mobile is HeatmapLayerState.Failed }
+        assertEquals(longOperator, heatmap.uiState.value.selectedOperator)
+        compose.onNodeWithTag("floor_plan").assertIsDisplayed()
+        compose.onNodeWithTag("auditorium_card").assertIsDisplayed()
+        val cachedNotice = hasText("Не удалось обновить измерения. Показаны последние загруженные данные.")
+        val inCard = hasAnyAncestor(hasTestTag("auditorium_card"))
+        compose.onNode(cachedNotice and !inCard).performScrollTo().assertIsDisplayed()
+        compose.onNode(cachedNotice and inCard).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Замеров: 3") and hasAnyAncestor(hasTestTag("auditorium_card")))
+            .performScrollTo().assertIsDisplayed()
+        val beforeZoom = cameraImage()
+        zoomDemoMap()
+        val afterZoom = cameraImage()
+        try {
+            check(!beforeZoom.sameAs(afterZoom)) { "The map must remain interactive with the card and cache error visible" }
+        } finally {
+            beforeZoom.recycle()
+            afterZoom.recycle()
+        }
+
+        results.set(overall + demoReading(11, 12, 3, longOperator))
+        val beforeDemo = requests.size
+        compose.runOnIdle { mode.select(AppMode.DEMO) }
+        compose.waitUntil(5_000) { heatmap.uiState.value.appMode == AppMode.DEMO && !heatmap.uiState.value.isLoading }
+        compose.onNodeWithText("Демо-режим. Синтетические данные").assertIsDisplayed()
+        selectOperatorThroughUi("Демо-оператор А")
+        assertEquals(beforeDemo, requests.size)
+        compose.runOnIdle { mode.select(AppMode.MAIN) }
+        compose.waitUntil(5_000) { heatmap.uiState.value.appMode == AppMode.MAIN && !heatmap.uiState.value.isLoading }
+        assertEquals(longOperator, heatmap.uiState.value.selectedOperator)
+        compose.runOnIdle { mode.select(AppMode.DEMO) }
+        compose.waitUntil(5_000) { heatmap.uiState.value.appMode == AppMode.DEMO && !heatmap.uiState.value.isLoading }
+        assertEquals("Демо-оператор А", heatmap.uiState.value.selectedOperator)
+        compose.runOnIdle { mode.select(AppMode.MAIN) }
+        compose.waitUntil(5_000) { heatmap.uiState.value.appMode == AppMode.MAIN && !heatmap.uiState.value.isLoading }
+        assertEquals(longOperator, heatmap.uiState.value.selectedOperator)
+
+        results.set(overall)
+        period.performClick()
+        compose.onNodeWithText("Последние 7 дней").performClick()
+        waitForDirectory()
+        assertEquals(null, heatmap.uiState.value.selectedOperator)
+        assertEquals(emptyList<String>(), heatmap.uiState.value.availableOperators)
+        operatorControl().performClick()
+        operatorOption("Все операторы").assertIsSelected()
+        operatorOption(longOperator).assertDoesNotExist()
+        operatorOption("Все операторы").performClick()
+        compose.onNodeWithContentDescription("Легенда качества сети").performClick().assertIsOn()
+        compose.onNodeWithText("Заливка аудиторий по медианной скорости скачивания").performScrollTo().assertIsDisplayed()
+        saveScreenshot("stage3a-compact-legend-dark")
+        compose.onNodeWithContentDescription("Легенда качества сети").performScrollTo().performClick().assertIsOff()
     }
 
     @Test
@@ -794,13 +943,15 @@ class AuditoriumNavigationTest {
         }
     }
 
-    private fun saveScreenshot(name: String) {
+    private fun saveScreenshot(name: String, window: Boolean = false) {
         if (InstrumentationRegistry.getArguments().getString("captureDesign") != "true") return
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val compact = name.startsWith("multifloor-dark-compact") || name.startsWith("navigation-compact")
+        val compact = name.startsWith("multifloor-dark-compact") || name.startsWith("navigation-compact") ||
+            name.startsWith("stage3a-compact")
         val node = if (compact) compose.onNodeWithTag("compact_viewport") else compose.onRoot()
-        val image = node.captureToImage().asAndroidBitmap()
+        val image = if (window) checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            else node.captureToImage().asAndroidBitmap()
         try {
             val output = File(instrumentation.targetContext.filesDir, "design-${name}.png")
             output.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -833,7 +984,9 @@ class AuditoriumNavigationTest {
         plans: () -> List<FloorPlan> = { listOfNotNull(plan) },
         api: ApiService? = null,
         showSettings: Boolean = false,
-        useSystemFontScale: Boolean = false
+        useSystemFontScale: Boolean = false,
+        appMode: AppModeStore = AppModeStore(),
+        demoSource: DemoHeatmapSource? = null
     ) {
         database = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext(),
@@ -846,7 +999,7 @@ class AuditoriumNavigationTest {
             override suspend fun getMobileHeatmap(from: String, to: String): List<MobileHeatmapDto> =
                 if (withAggregates) listOf(MobileHeatmapDto(3L, "128", "Стромынка", null, 64.125, 13.375, null, 3, 2)) else emptyList()
             override suspend fun getAuditoriumMapRegions() = mappings
-        }))
+        }), appMode = appMode, demoSource = demoSource)
         val measurementNetwork = NetworkState(1, measurementTransport, true, true, false)
         measurement = MeasurementViewModel(
             repository = MeasurementRepository(database.measurementDao()),
@@ -933,13 +1086,20 @@ class AuditoriumNavigationTest {
     private fun multifloorApi(
         requests: ConcurrentLinkedQueue<String>,
         withoutSecondBinding: Boolean = false,
-        failMobile: Boolean = false
+        failMobile: Boolean = false,
+        mobileReadings: (() -> List<String>?)? = null
     ): ApiService {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
             requests.add(path)
-            val failed = failMobile && path == "/api/v2/heatmap/mobile"
+            val isMobile = path == "/api/v2/heatmap/mobile"
+            val mobile = if (!isMobile) null else if (mobileReadings != null) mobileReadings() else {
+                listOf(demoReading(11, 38, 4), demoReading(33, 107, 11),
+                    demoReading(11, 12, 4, "Оператор А"), demoReading(33, 107, 6, "Оператор Б"),
+                    demoReading(33, 54, 5, "Оператор В"))
+            }
+            val failed = isMobile && (failMobile || mobile == null)
             val roomIds = if (withoutSecondBinding) listOf(1, 3) else listOf(1, 2, 3)
             val payload = when (path) {
                 "/api/auditoriums/map-regions" -> roomIds.joinToString(",", "[", "]") { floor ->
@@ -947,10 +1107,7 @@ class AuditoriumNavigationTest {
                     """{"auditoriumId":$id,"roomCode":"F$floor-201","regionId":"str20-f$floor-main"}"""
                 }
                 "/api/v2/heatmap/wifi" -> listOf(demoReading(11, 64, 7), demoReading(33, 180, 9)).joinToString(",", "[", "]")
-                "/api/v2/heatmap/mobile" ->
-                    listOf(demoReading(11, 38, 4), demoReading(33, 107, 11),
-                        demoReading(11, 38, 4, "Оператор А"), demoReading(33, 107, 6, "Оператор Б"),
-                        demoReading(33, 54, 5, "Оператор В")).joinToString(",", "[", "]")
+                "/api/v2/heatmap/mobile" -> mobile.orEmpty().joinToString(",", "[", "]")
                 else -> error("Unexpected API request $path")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -968,6 +1125,16 @@ class AuditoriumNavigationTest {
     }
 
     private fun floor(number: Int) = compose.onNodeWithContentDescription("$number этаж")
+
+    private fun operatorControl() = compose.onNodeWithContentDescription("Мобильный оператор")
+
+    private fun operatorOption(label: String) =
+        compose.onNode(hasText(label) and hasClickAction() and !hasContentDescription("Мобильный оператор"))
+
+    private fun selectOperatorThroughUi(label: String) {
+        operatorControl().performClick()
+        operatorOption(label).performClick()
+    }
 
     private fun waitForDirectory() {
         compose.waitUntil(5_000) {

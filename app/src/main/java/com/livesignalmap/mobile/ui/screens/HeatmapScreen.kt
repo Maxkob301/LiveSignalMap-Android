@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
@@ -33,7 +34,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.livesignalmap.mobile.R
@@ -47,7 +50,8 @@ import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import com.livesignalmap.mobile.ui.components.MeasurementPeriodSelector
 import com.livesignalmap.mobile.ui.components.InteractiveFloorPlan
 import com.livesignalmap.mobile.ui.components.NetworkModeSelector
-import com.livesignalmap.mobile.ui.components.ScreenHeading
+import com.livesignalmap.mobile.ui.components.MobileOperatorSelector
+import com.livesignalmap.mobile.ui.components.HeatmapLegend
 import com.livesignalmap.mobile.ui.components.SignalLoading
 import com.livesignalmap.mobile.ui.components.SignalNotice
 import com.livesignalmap.mobile.ui.components.SignalNoticeTone
@@ -103,25 +107,24 @@ internal fun HeatmapScreen(
     }
 
     Column(
-        modifier = modifier.padding(horizontal = SignalSpacing.Large).padding(bottom = SignalSpacing.Medium),
-        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
+        modifier = modifier.padding(horizontal = SignalSpacing.Medium).padding(bottom = SignalSpacing.Small),
+        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
     ) {
-        ScreenHeading(
-            title = stringResource(R.string.map_heading),
-            subtitle = if (plan != null && buildingLabel != null) {
-                stringResource(R.string.map_building_floor, buildingLabel, plan.key.floor)
-            } else null,
-            modifier = Modifier.padding(top = SignalSpacing.Large)
-        )
-        if (uiState.appMode == AppMode.DEMO) {
-            SignalNotice(stringResource(R.string.map_demo_notice))
+        BoxWithConstraints {
+            HeatmapControls(
+                location = if (plan != null && buildingLabel != null) {
+                    stringResource(R.string.map_building_floor, buildingLabel, plan.key.floor)
+                } else null,
+                uiState = uiState,
+                networkMode = selectedNetworkMode,
+                stackFilters = maxWidth < 320.dp || LocalDensity.current.fontScale > 1.3f,
+                onNetworkMode = { selectedNetworkMode = it },
+                onPeriod = heatmapViewModel::selectPeriod,
+                onOperator = heatmapViewModel::selectOperator,
+                onRefresh = heatmapViewModel::loadHeatmap,
+                modifier = Modifier.heightIn(max = maxHeight * 0.58f)
+            )
         }
-        NetworkModeSelector(
-            selectedMode = selectedNetworkMode,
-            onModeSelected = { selectedNetworkMode = it }
-        )
-        HeatmapFilters(uiState.period, uiState.isLoading, heatmapViewModel::selectPeriod, heatmapViewModel::loadHeatmap)
-
         Surface(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -262,17 +265,78 @@ private fun FloorSwitcher(
 }
 
 @Composable
-private fun HeatmapFilters(
-    period: MeasurementPeriod,
-    isLoading: Boolean,
+private fun HeatmapControls(
+    location: String?,
+    uiState: HeatmapUiState,
+    networkMode: NetworkMode,
+    stackFilters: Boolean,
+    onNetworkMode: (NetworkMode) -> Unit,
     onPeriod: (MeasurementPeriod) -> Unit,
-    onRefresh: () -> Unit
+    onOperator: (String?) -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
-        MeasurementPeriodSelector(period, onPeriod, Modifier.weight(1f))
-        OutlinedIconButton(onClick = onRefresh, enabled = !isLoading) {
-            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.map_refresh))
+    var legendExpanded by rememberSaveable { mutableStateOf(false) }
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(top = SignalSpacing.Tiny),
+        verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.map_heading),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge
+                )
+                if (location != null) {
+                    Text(location, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            val legendState = stringResource(
+                if (legendExpanded) R.string.map_legend_expanded else R.string.map_legend_collapsed
+            )
+            IconToggleButton(
+                checked = legendExpanded,
+                onCheckedChange = { legendExpanded = it },
+                modifier = Modifier.semantics { stateDescription = legendState }
+            ) {
+                Icon(Icons.Default.Info, contentDescription = stringResource(R.string.map_legend_title))
+            }
+            IconButton(onClick = onRefresh, enabled = !uiState.isLoading) {
+                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.map_refresh))
+            }
         }
+        if (uiState.appMode == AppMode.DEMO) {
+            Text(
+                stringResource(R.string.map_demo_notice),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        NetworkModeSelector(
+            selectedMode = networkMode,
+            onModeSelected = onNetworkMode,
+            mobileWeight = if (stackFilters) 1.45f else 1f
+        )
+        if (networkMode == NetworkMode.WIFI) {
+            MeasurementPeriodSelector(uiState.period, onPeriod)
+        } else if (stackFilters) {
+            Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
+                MeasurementPeriodSelector(uiState.period, onPeriod)
+                MobileOperatorSelector(uiState.availableOperators, uiState.selectedOperator, onOperator)
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MeasurementPeriodSelector(uiState.period, onPeriod, Modifier.weight(1f))
+                MobileOperatorSelector(
+                    uiState.availableOperators, uiState.selectedOperator, onOperator, Modifier.weight(1f)
+                )
+            }
+        }
+        if (legendExpanded) HeatmapLegend()
     }
 }
 

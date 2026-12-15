@@ -22,7 +22,8 @@ import com.livesignalmap.mobile.ui.theme.SignalSpacing
 fun NetworkModeSelector(
     selectedMode: NetworkMode,
     onModeSelected: (NetworkMode) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    mobileWeight: Float = 1f
 ) {
     val modes = listOf(
         NetworkMode.WIFI to R.string.measurement_wifi,
@@ -34,7 +35,8 @@ fun NetworkModeSelector(
     ) {
         modes.forEachIndexed { index, (mode, title) ->
             SegmentedButton(
-                modifier = Modifier.fillMaxHeight().heightIn(min = SignalSpacing.TouchTarget),
+                modifier = Modifier.fillMaxHeight().heightIn(min = SignalSpacing.TouchTarget)
+                    .weight(if (mode == NetworkMode.MOBILE) mobileWeight else 1f),
                 selected = selectedMode == mode,
                 onClick = { onModeSelected(mode) },
                 shape = SegmentedButtonDefaults.itemShape(

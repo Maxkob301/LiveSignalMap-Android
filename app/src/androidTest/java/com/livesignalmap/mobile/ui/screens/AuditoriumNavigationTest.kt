@@ -106,6 +106,7 @@ import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import com.livesignalmap.mobile.ui.measurement.MeasurementViewModel
 import com.livesignalmap.mobile.ui.components.FloorPlanTransform
+import com.livesignalmap.mobile.ui.components.FloorPlanZoom
 import com.livesignalmap.mobile.ui.components.DrawingBounds
 import com.livesignalmap.mobile.ui.components.INDICATOR_NO_SPACE
 import com.livesignalmap.mobile.ui.components.INDICATOR_OUTSIDE_VIEWPORT
@@ -433,18 +434,33 @@ class AuditoriumNavigationTest {
         compose.onNode(cachedNotice and inCard).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Замеров: 3") and hasAnyAncestor(hasTestTag("auditorium_card")))
             .performScrollTo().assertIsDisplayed()
-        val beforeZoom = cameraImage()
-        zoomDemoMap(verticalFraction = 0.35f)
-        val afterZoom = cameraImage()
-        try {
-            check(!beforeZoom.sameAs(afterZoom)) { "The map must remain interactive with the card and cache error visible" }
-        } finally {
-            beforeZoom.recycle()
-            afterZoom.recycle()
+        val map = compose.onNodeWithTag("floor_plan")
+        val mapNode = map.fetchSemanticsNode()
+        val beforeZoom = mapNode.config[FloorPlanZoom]
+        val mapBounds = mapNode.boundsInRoot
+        val noticeBounds = compose.onNodeWithTag("floor_status_panel").fetchSemanticsNode().boundsInRoot
+        val cardBounds = compose.onNodeWithTag("auditorium_card").fetchSemanticsNode().boundsInRoot
+        // A vertical pinch in the Canvas gutter stays clear of both overlays.
+        val gutter = minOf(noticeBounds.left, cardBounds.left) - mapBounds.left
+        check(gutter > 0f) { "No uncovered Canvas area beside the notice and card" }
+        map.performTouchInput {
+            val focus = Offset(gutter / 2f, center.y)
+            val start = Offset(0f, height * 0.10f)
+            val end = Offset(0f, height * 0.27f)
+            pinch(focus - start, focus - end, focus + start, focus + end)
         }
-        val close = compose.onNodeWithContentDescription("Закрыть").performScrollTo().assertIsDisplayed()
-        val closeTarget = close.getUnclippedBoundsInRoot()
-        check(closeTarget.right - closeTarget.left >= 48.dp && closeTarget.bottom - closeTarget.top >= 48.dp)
+        val afterZoom = map.fetchSemanticsNode().config[FloorPlanZoom]
+        println("Compact map zoom: $beforeZoom -> $afterZoom")
+        check(afterZoom > beforeZoom) { "Pinch must zoom the map with the card and cache error visible" }
+        val close = compose.onNode(hasTestTag("auditorium_card_close") and hasClickAction())
+            .performScrollTo().assertIsDisplayed()
+        val closeNode = close.fetchSemanticsNode()
+        with(closeNode.layoutInfo.density) {
+            val width = closeNode.size.width.toDp()
+            val height = closeNode.size.height.toDp()
+            println("Compact close target: $width × $height")
+            check(width >= 48.dp && height >= 48.dp) { "Close target measures $width × $height" }
+        }
         close.performClick()
         compose.onNodeWithTag("auditorium_card").assertDoesNotExist()
 

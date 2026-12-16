@@ -157,7 +157,8 @@ internal fun HeatmapScreen(
 
                 Column(
                     Modifier.fillMaxWidth().padding(SignalSpacing.Small)
-                        .heightIn(max = noticeHeight).verticalScroll(rememberScrollState()),
+                        .heightIn(max = noticeHeight).testTag("floor_status_panel")
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
                 ) {
                     when (val notice = floorState.directory.noticeFor(selectedRegionId)) {

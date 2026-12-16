@@ -28,7 +28,7 @@
     <string name="settings_theme_system">Системная тема</string>
     <string name="settings_theme_light">Светлая тема</string>
     <string name="settings_theme_dark">Тёмная тема</string>
-    <string name="settings_privacy">Конфиденциаль\u00ADность</string>
+    <string name="settings_privacy">Приватность</string>
     <string name="settings_about">О приложении</string>
     <string name="settings_version">Версия %1$s</string>
     <string name="settings_description">Карта качества Wi‑Fi и мобильной связи в аудиториях кампуса.</string>

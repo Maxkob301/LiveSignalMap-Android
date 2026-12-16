@@ -110,7 +110,10 @@ internal fun AuditoriumInfoPanel(
                             )
                             Text(location, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
-                        IconButton(onClick = onClose, modifier = Modifier.size(SignalSpacing.TouchTarget)) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.size(SignalSpacing.TouchTarget).testTag("auditorium_card_close")
+                        ) {
                             Icon(Icons.Default.Close, contentDescription = stringResource(R.string.map_close_room))
                         }
                     }

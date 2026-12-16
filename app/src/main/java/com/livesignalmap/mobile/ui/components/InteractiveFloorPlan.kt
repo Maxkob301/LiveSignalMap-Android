@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import com.livesignalmap.mobile.data.model.FloorPlan
@@ -48,6 +50,9 @@ private val OffsetSaver = listSaver<Offset, Float>(
         )
     }
 )
+
+internal val FloorPlanZoom = SemanticsPropertyKey<Float>("FloorPlanZoom")
+
 @Composable
 internal fun InteractiveFloorPlan(
     plan: FloorPlan,
@@ -121,6 +126,7 @@ internal fun InteractiveFloorPlan(
     Canvas(
         modifier = modifier
             .fillMaxSize()
+            .semantics { this[FloorPlanZoom] = zoom }
             .onSizeChanged { viewportSize = it }
             .pointerInput(plan.key, bounds, paddingPx, bottomOcclusionPx) {
                 detectTransformGestures { centroid, panChange, zoomChange, _ ->

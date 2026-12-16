@@ -16,6 +16,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.QueueDispatcher
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -38,6 +40,7 @@ class Ndt7SpeedTestServiceTest {
     private lateinit var server: MockWebServer
     private lateinit var httpClient: OkHttpClient
     private lateinit var service: Ndt7SpeedTestService
+    private var transferHost = "localhost"
     private val now = AtomicReference(Instant.ofEpochSecond(1_800_000_000))
 
     @Before
@@ -45,6 +48,7 @@ class Ndt7SpeedTestServiceTest {
         val certificate = HeldCertificate.Builder()
             .commonName("localhost")
             .addSubjectAlternativeName("localhost")
+            .addSubjectAlternativeName("127.0.0.1")
             .build()
 
         val serverCertificates =
@@ -119,6 +123,32 @@ class Ndt7SpeedTestServiceTest {
                 0.000001
             )
         }
+
+    @Test
+    fun nextMeasurementSucceedsWhenPreviousLocateConnectionCanNoLongerCarryTraffic() = runBlocking {
+        transferHost = "127.0.0.1"
+        server.dispatcher = object : QueueDispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == LOCATE_PATH && request.sequenceNumber > 0) {
+                    // Имитируем потерю трафика по старому TCP-соединению после смены сети.
+                    return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                }
+                return super.dispatch(request)
+            }
+        }
+
+        repeat(2) {
+            enqueueLocateResponse()
+            enqueueDownload()
+            enqueueUpload()
+            assertEquals(8.0, service.measure().downloadMbps, 0.000001)
+        }
+
+        assertRequestPaths(
+            LOCATE_PATH, downloadPath("server-1"), uploadPath("server-1"),
+            LOCATE_PATH, downloadPath("server-1"), uploadPath("server-1")
+        )
+    }
 
     @Test
     fun requestsAreExecutedInCorrectOrder() =
@@ -965,7 +995,7 @@ class Ndt7SpeedTestServiceTest {
     private fun webSocketUrl(path: String): String {
         return server.url(path)
             .newBuilder()
-            .host("localhost")
+            .host(transferHost)
             .build()
             .toString()
             .replaceFirst("https://", "wss://")

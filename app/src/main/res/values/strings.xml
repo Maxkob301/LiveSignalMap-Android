@@ -129,9 +129,10 @@
     <string name="measurement_demo_notice">Демо-режим. Результат сохраняется только на устройстве.</string>
     <string name="measurement_vpn_notice">Отключите VPN перед измерением скорости</string>
     <string name="measurement_again">Повторить измерение</string>
+    <string name="measurement_new">Новое измерение</string>
     <string name="measurement_running">Выполняется измерение…</string>
     <string name="measurement_result_title">Результат измерения</string>
-    <string name="measurement_open_statistics">Открыть личную статистику</string>
+    <string name="measurement_open_statistics">Открыть статистику</string>
     <string name="measurement_show_details">Показать сведения о замере</string>
     <string name="measurement_hide_details">Скрыть сведения о замере</string>
     <string name="measurement_download_label">Загрузка</string>

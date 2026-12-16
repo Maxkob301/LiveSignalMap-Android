@@ -127,6 +127,8 @@ internal class Ndt7LocateClient(
 
             val request = Request.Builder()
                 .url(locateUrl)
+                // После смены сети TCP-соединение предыдущего Locate может перестать передавать данные.
+                .header("Connection", "close")
                 .get()
                 .build()
 

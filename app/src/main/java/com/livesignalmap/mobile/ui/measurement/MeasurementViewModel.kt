@@ -147,7 +147,7 @@ class MeasurementViewModel(
                 ensureActive()
 
                 val initialState =
-                    networkGuard.captureInitialState()
+                    networkGuard.awaitInitialState()
 
                 val initialValidationResult =
                     MeasurementNetworkValidator.validate(
@@ -257,6 +257,16 @@ class MeasurementViewModel(
 
     fun cancelMeasurement() {
         measurementJob?.cancel()
+    }
+
+    @Synchronized
+    fun resetMeasurement() {
+        if (measurementJob?.isCompleted == false) return
+        when (_speedTestState.value) {
+            is SpeedTestState.Success, is SpeedTestState.Error, is SpeedTestState.QuotaReached ->
+                _speedTestState.value = SpeedTestState.Idle
+            else -> Unit
+        }
     }
 
     fun respondToMLabConsent(prompt: SpeedTestState.ConfirmMLabConsent, remember: Boolean?) {

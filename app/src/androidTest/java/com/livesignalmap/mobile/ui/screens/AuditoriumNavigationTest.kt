@@ -1166,7 +1166,8 @@ class AuditoriumNavigationTest {
             LiveSignalMapTheme {
                 MeasurementControls(
                     state.value, Locale.US, mapOf(3L to "128"), true,
-                    onStart = { restarts++ }, onCancel = { cancellations++ }
+                    onStart = { restarts++ }, onCancel = { cancellations++ },
+                    onNewMeasurement = { state.value = SpeedTestState.Idle }
                 )
             }
         }
@@ -1233,7 +1234,8 @@ class AuditoriumNavigationTest {
             measure = {
                 when (calls.incrementAndGet()) {
                     1 -> gate.await()
-                    2 -> try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                    2 -> gate.await()
+                    3 -> try { awaitCancellation() } finally { cancelled.complete(Unit) }
                     else -> error("Offline fixture failure")
                 }
             }
@@ -1278,12 +1280,29 @@ class AuditoriumNavigationTest {
         compose.onNodeWithText("Ожидает отправки").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Отправлено").assertDoesNotExist()
         if (compact) saveScreenshot("stage4-$variant-result-saved")
-        compose.onNodeWithText("Открыть личную статистику").performScrollTo().performClick()
+        fun resultAction(label: String): androidx.compose.ui.test.SemanticsNodeInteraction {
+            val action = compose.onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsDisplayed()
+            val bounds = action.getUnclippedBoundsInRoot()
+            with(compose.density) {
+                check((bounds.bottom - bounds.top).roundToPx() >= 48.dp.roundToPx())
+                check((bounds.right - bounds.left).roundToPx() >= 48.dp.roundToPx())
+            }
+            return action
+        }
+        resultAction("Открыть статистику").performClick()
         compose.onNodeWithTag("statistics_list").assertIsDisplayed()
         compose.onNodeWithText(measurementTabLabel).performClick()
         result.assertExists()
-        compose.onNodeWithText("Повторить измерение").performScrollTo().performClick()
+        resultAction("Новое измерение").performClick()
+        compose.waitUntil(5_000) { measurement.speedTestState.value == SpeedTestState.Idle }
+        result.assertDoesNotExist()
+        assertEquals(1, calls.get())
+        assertEquals(saved, runBlocking { database.measurementDao().observeAll().first().single() })
+        compose.onNodeWithText("Начать измерение").performScrollTo().performClick()
         compose.waitUntil(5_000) { calls.get() == 2 }
+        compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Success }
+        resultAction("Повторить измерение").performClick()
+        compose.waitUntil(5_000) { calls.get() == 3 }
         compose.onNodeWithText("Повторить измерение").assertDoesNotExist()
         val cancel = compose.onNode(hasText("Отмена") and hasClickAction()).performScrollTo().assertIsDisplayed()
         val cancelTarget = cancel.getUnclippedBoundsInRoot()
@@ -1292,13 +1311,67 @@ class AuditoriumNavigationTest {
         }
         cancel.performClick()
         compose.waitUntil(5_000) { cancelled.isCompleted && measurement.speedTestState.value == SpeedTestState.Idle }
-        assertEquals(1, runBlocking { database.measurementDao().observeAll().first().size })
+        val history = runBlocking { database.measurementDao().observeAll().first() }
+        assertEquals(2, history.size)
+        check(saved in history)
         compose.onNodeWithText("Начать измерение").performScrollTo().performClick()
         compose.waitUntil(5_000) { measurement.speedTestState.value is SpeedTestState.Error }
         compose.onNodeWithText("Не удалось выполнить измерение").performScrollTo().assertIsDisplayed()
         saveScreenshot("stage4-$variant-error")
         compose.onNodeWithText("Повторить измерение").performScrollTo().assertIsDisplayed()
-        assertEquals(3, calls.get())
+        resultAction("Новое измерение").performClick()
+        compose.waitUntil(5_000) { measurement.speedTestState.value == SpeedTestState.Idle }
+        compose.onNodeWithText("Начать измерение").performScrollTo().assertIsDisplayed()
+        assertEquals(4, calls.get())
+        assertEquals(history, runBlocking { database.measurementDao().observeAll().first() })
+    }
+
+    @Test
+    fun repeatAndStartFromSettingsUseTheCurrentConnectionAfterNetworkSwitch() {
+        val cellular = NetworkState(1, NetworkTransport.CELLULAR, true, true, false)
+        val wifi = cellular.copy(networkId = 2, transport = NetworkTransport.WIFI, revision = 1)
+        val network = MutableStateFlow(cellular)
+        val calls = AtomicInteger()
+        setScreen(
+            mappings = emptyList(),
+            networkOverride = network,
+            measure = { SpeedTestResult(calls.incrementAndGet() * 10.0, 5.0, null) }
+        )
+        grantMeasurementLocation()
+        compose.onNodeWithText(measurementTabLabel).performClick()
+
+        fun startAndCheck(button: String, expectedCalls: Int, transport: NetworkTransport) {
+            compose.onNodeWithText(button).performScrollTo().performClick()
+            compose.waitUntil(5_000) {
+                val result = measurement.speedTestState.value as? SpeedTestState.Success
+                result?.result?.speedTest?.downloadMbps == expectedCalls * 10.0
+            }
+            val result = (measurement.speedTestState.value as SpeedTestState.Success).result
+            assertEquals(transport, result.transport)
+            assertEquals(expectedCalls, calls.get())
+        }
+
+        startAndCheck("Начать измерение", 1, NetworkTransport.CELLULAR)
+        val firstResult = runBlocking { database.measurementDao().observeAll().first().single() }
+
+        compose.onNodeWithText("Открыть статистику").performScrollTo().performClick()
+        compose.runOnIdle { network.value = wifi }
+        compose.onNodeWithText(measurementTabLabel).performClick()
+        compose.onNodeWithText("Подключение: Мобильная сеть").performScrollTo().assertIsDisplayed()
+        startAndCheck("Повторить измерение", 2, NetworkTransport.WIFI)
+
+        compose.runOnIdle { network.value = cellular.copy(revision = 2) }
+        compose.onNodeWithText("Новое измерение").performScrollTo().performClick()
+        compose.onNodeWithText("Начать измерение").performScrollTo().assertIsDisplayed()
+        assertEquals(SpeedTestState.Idle, measurement.speedTestState.value)
+        assertEquals(2, calls.get())
+        startAndCheck("Начать измерение", 3, NetworkTransport.CELLULAR)
+
+        val history = runBlocking { database.measurementDao().observeAll().first() }
+        assertEquals(3, history.size)
+        check(firstResult in history)
+        assertEquals(1, history.count { it.networkType == "WIFI" })
+        assertEquals(2, history.count { it.networkType == "MOBILE" })
     }
 
     @Test

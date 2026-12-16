@@ -42,8 +42,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -122,6 +124,7 @@ internal fun MeasurementScreen(
 
     val startMeasurement: () -> Unit = {
         if (!waitingForPermission) {
+            viewModel.resetMeasurement()
             val auditoriumId = auditorium?.auditoriumId
             if (!locationRequested &&
                 context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
@@ -201,10 +204,17 @@ internal fun MeasurementScreen(
         }
     }
 
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val newMeasurement: () -> Unit = {
+        viewModel.resetMeasurement()
+        scope.launch { scrollState.scrollTo(0) }
+    }
+
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier.widthIn(max = SignalSpacing.ContentWidth).fillMaxSize()
-                .testTag("measurement_screen").verticalScroll(rememberScrollState()).padding(SignalSpacing.Large),
+                .testTag("measurement_screen").verticalScroll(scrollState).padding(SignalSpacing.Large),
             verticalArrangement = Arrangement.spacedBy(SignalSpacing.Large)
         ) {
             ScreenHeading(stringResource(R.string.measurement_heading))
@@ -222,13 +232,8 @@ internal fun MeasurementScreen(
                     onChooseAuditorium, onClearAuditorium, onRetryDirectory)
             }
             MeasurementControls(state, locale, auditoriumLabels, !waitingForPermission,
-                startMeasurement, viewModel::cancelMeasurement, onOpenStatistics,
+                startMeasurement, viewModel::cancelMeasurement, newMeasurement, onOpenStatistics,
                 networkReady = MeasurementNetworkValidator.validate(networkState) == MeasurementNetworkValidationResult.ALLOWED)
-            if (state is SpeedTestState.Success) {
-                MeasurementConnection(networkState.transport, selectNetwork)
-                MeasurementAuditorium(auditorium, directoryNotice, !waitingForPermission,
-                    onChooseAuditorium, onClearAuditorium, onRetryDirectory)
-            }
             if (!waiting && state !is SpeedTestState.Success) {
                 Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Tiny)) {
                     Text(stringResource(R.string.measurement_mlab_summary), style = MaterialTheme.typography.bodySmall)
@@ -309,6 +314,7 @@ internal fun MeasurementControls(
     canStart: Boolean,
     onStart: () -> Unit,
     onCancel: () -> Unit,
+    onNewMeasurement: () -> Unit,
     onOpenStatistics: (() -> Unit)? = null,
     networkReady: Boolean = true
 ) {
@@ -392,8 +398,9 @@ internal fun MeasurementControls(
                 state.localOnlyReason?.let { Text(localOnlyReasonText(it)) }
                 Column(verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
                     MeasurementAction(stringResource(R.string.measurement_again), onStart)
+                    NewMeasurementAction(onNewMeasurement)
                     onOpenStatistics?.let { open ->
-                        OutlinedButton(onClick = open, modifier = Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget)) {
+                        TextButton(onClick = open, modifier = Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget)) {
                             Text(stringResource(R.string.measurement_open_statistics))
                         }
                     }
@@ -417,6 +424,7 @@ internal fun MeasurementControls(
             SignalCard {
                 SignalNotice(state.message, tone = SignalNoticeTone.ERROR)
                 MeasurementAction(stringResource(R.string.measurement_again), onStart)
+                NewMeasurementAction(onNewMeasurement)
             }
         }
         is SpeedTestState.QuotaReached -> {
@@ -426,8 +434,19 @@ internal fun MeasurementControls(
             SignalCard {
                 SignalNotice(stringResource(R.string.measurement_quota_reached, wait), tone = SignalNoticeTone.WARNING)
                 MeasurementAction(stringResource(R.string.measurement_again), onStart)
+                NewMeasurementAction(onNewMeasurement)
             }
         }
+    }
+}
+
+@Composable
+private fun NewMeasurementAction(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = SignalSpacing.TouchTarget)
+    ) {
+        Text(stringResource(R.string.measurement_new))
     }
 }
 

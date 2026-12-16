@@ -641,6 +641,53 @@ class MeasurementViewModelTest {
     }
 
     @Test
+    fun repeatsCellularMeasurementOnWifiBeforeNetworkCallbackCatchesUp() = runTest {
+        verifyRepeatAfterNetworkSwitch(NetworkTransport.CELLULAR, NetworkTransport.WIFI)
+    }
+
+    @Test
+    fun repeatsWifiMeasurementOnCellularBeforeNetworkCallbackCatchesUp() = runTest {
+        verifyRepeatAfterNetworkSwitch(NetworkTransport.WIFI, NetworkTransport.CELLULAR)
+    }
+
+    private suspend fun verifyRepeatAfterNetworkSwitch(from: NetworkTransport, to: NetworkTransport) {
+        var calls = 0
+        recreateViewModel {
+            calls++
+            SpeedTestResult(85.4, 32.7, 18.0)
+        }
+        val originalNetwork = networkMonitor.networkState.value.copy(transport = from)
+        networkMonitor.updateState(originalNetwork)
+        viewModel.startMeasurement(42L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(from, (viewModel.speedTestState.value as SpeedTestState.Success).result.transport)
+        val saved = repository.measurements.first().single()
+
+        val newNetwork = originalNetwork.copy(networkId = 102L, transport = to)
+        networkMonitor.setSnapshotOverride(newNetwork)
+        viewModel.startMeasurement(42L)
+        assertEquals(1, calls)
+        assertEquals(listOf(saved), repository.measurements.first())
+
+        networkMonitor.updateState(newNetwork)
+        testDispatcher.scheduler.runCurrent()
+
+        assertEquals(2, calls)
+        assertEquals(to, (viewModel.speedTestState.value as SpeedTestState.Success).result.transport)
+        assertEquals(networkMonitor.networkState.value, metadataSource.sessionNetwork)
+        val history = repository.measurements.first()
+        assertTrue(saved in history)
+        val repeated = history.single { it.id != saved.id }
+        assertEquals(if (to == NetworkTransport.CELLULAR) "MOBILE" else "WIFI", repeated.networkType)
+
+        viewModel.resetMeasurement()
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(SpeedTestState.Idle, viewModel.speedTestState.value)
+        assertEquals(2, calls)
+        assertEquals(history, repository.measurements.first())
+    }
+
+    @Test
     fun measurementIsRejectedWhenInitialSourcesAreInconsistent() = runTest {
         val countingService =
             recreateViewModelWithCountingService()
@@ -653,6 +700,7 @@ class MeasurementViewModelTest {
 
         viewModel.startMeasurement()
 
+        advanceTimeBy(1_000)
         runCurrent()
 
         assertNetworkChangedError()
@@ -1688,11 +1736,13 @@ class MeasurementViewModelTest {
         lateinit var observation: MeasurementMetadataObservation
         var closedSessions = 0
         var verifications = 0
+        lateinit var sessionNetwork: NetworkState
 
         override suspend fun <T> withSession(
             network: NetworkState,
             operation: suspend (MeasurementMetadataSource.Session) -> T
         ): T {
+            sessionNetwork = network
             val currentObservation = MeasurementMetadataObservation()
             observation = currentObservation
             try {

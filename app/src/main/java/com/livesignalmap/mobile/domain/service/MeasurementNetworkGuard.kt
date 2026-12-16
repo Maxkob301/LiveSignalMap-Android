@@ -5,7 +5,10 @@ import com.livesignalmap.mobile.domain.model.NetworkState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Контролирует стабильность сетевого подключения
@@ -18,6 +21,12 @@ class MeasurementNetworkGuard(
     fun captureInitialState(): NetworkState {
         return captureConsistentState()
     }
+
+    suspend fun awaitInitialState(): NetworkState =
+        withTimeoutOrNull(1_000L) {
+            // Синхронный снимок может увидеть новую сеть раньше callback.
+            networkMonitor.networkState.mapNotNull { captureMatchingState() }.first()
+        } ?: throw NetworkChangedException()
 
     suspend fun <T> executeWhileStable(
         initialState: NetworkState,
@@ -61,7 +70,10 @@ class MeasurementNetworkGuard(
         }
     }
 
-    private fun captureConsistentState(): NetworkState {
+    private fun captureConsistentState(): NetworkState =
+        captureMatchingState() ?: throw NetworkChangedException()
+
+    private fun captureMatchingState(): NetworkState? {
         val observedBefore =
             networkMonitor.networkState.value
 
@@ -75,10 +87,6 @@ class MeasurementNetworkGuard(
             throw NetworkChangedException()
         }
 
-        if (!snapshot.hasSameCharacteristics(observedAfter)) {
-            throw NetworkChangedException()
-        }
-
-        return observedAfter
+        return observedAfter.takeIf(snapshot::hasSameCharacteristics)
     }
 }

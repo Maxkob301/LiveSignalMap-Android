@@ -3,4 +3,5 @@
     <style name="Theme.LiveSignalMap" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#0A1628</item>
     </style>
+    <color name="splash_background">#0A1628</color>
 </resources>

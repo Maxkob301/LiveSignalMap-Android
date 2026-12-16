@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="drawable" name="brand_splash_icon">@drawable/brand_splash_animated</item>
+</resources>

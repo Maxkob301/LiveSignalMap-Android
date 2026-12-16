@@ -909,7 +909,7 @@ class AuditoriumNavigationTest {
             Triple("Карта", "Карта сети", "map"),
             Triple(measurementTabLabel, "Измерение скорости", "measurement"),
             Triple("Статистика", "История пока пуста", "statistics"),
-            Triple("Настройки", "Демонстрационный режим", "settings")
+            Triple("Настройки", "Режим работы", "settings")
         )
         val tabRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         val expectCompact = if (systemMatrix == null) compact else {

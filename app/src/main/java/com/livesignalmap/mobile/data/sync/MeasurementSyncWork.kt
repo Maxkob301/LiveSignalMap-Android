@@ -89,6 +89,7 @@ class MeasurementSyncWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val app = applicationContext as LiveSignalMapApplication
+        if (!app.canSyncMeasurements()) return Result.success()
         return try {
             val nextAttempt = app.measurementSynchronizer.drain()
             if (nextAttempt != null) {
@@ -115,6 +116,7 @@ class MeasurementSyncWakeWorker(context: Context, parameters: WorkerParameters) 
     CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val app = applicationContext as LiveSignalMapApplication
+        if (!app.canSyncMeasurements()) return Result.success()
         return try {
             app.measurementSyncWork.enqueue(replaceQuotaWake = MeasurementSyncWork.QUOTA_WAKE in tags).await()
             Result.success()

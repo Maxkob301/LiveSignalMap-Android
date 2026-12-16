@@ -99,7 +99,8 @@
     <string name="map_floor_accessibility">%1$d этаж</string>
     <string name="map_floor_label">Этаж</string>
     <string name="map_floor_number">%1$d</string>
-    <string name="map_floor_no_bindings">Для этого этажа нет серверных привязок</string>
+    <string name="map_floor_no_bindings">На этом этаже нет помещений в зоне мониторинга</string>
+    <string name="map_outside_monitoring">Вне зоны мониторинга</string>
     <string name="map_plan_unavailable">План этажа недоступен</string>
     <string name="map_room">Помещение %1$s</string>
     <string name="map_card_medians">Медианные значения</string>

@@ -52,6 +52,12 @@ private fun HeatmapLayerState<MobileHeatmapAggregate>.filterByOperator(
     is HeatmapLayerState.Failed -> copy(data = data?.filter { it.operator == operator })
 }
 
+internal fun AuditoriumDirectoryState.unmonitoredRegionIds(plan: FloorPlan?): Set<String> {
+    if (this !is AuditoriumDirectoryState.Loaded || plan == null) return emptySet()
+    val boundIds = mappings.mapTo(hashSetOf()) { it.regionId }
+    return plan.regions.mapNotNullTo(hashSetOf()) { region -> region.id.takeUnless(boundIds::contains) }
+}
+
 internal fun floorQualityAnchors(
     plan: FloorPlan,
     bindings: List<AuditoriumMapRegionDto>

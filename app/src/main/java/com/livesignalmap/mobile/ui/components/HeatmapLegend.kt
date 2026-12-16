@@ -14,7 +14,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.ui.mapper.NetworkQuality
 import com.livesignalmap.mobile.ui.theme.LocalSignalColors
@@ -24,6 +26,7 @@ import com.livesignalmap.mobile.ui.theme.SignalSpacing
 internal fun HeatmapLegend() {
     val colors = MaterialTheme.colorScheme
     val heatmap = LocalSignalColors.current.heatmap
+    val unmonitored = LocalSignalColors.current.unmonitoredRegion
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
@@ -57,6 +60,16 @@ internal fun HeatmapLegend() {
                     }
                     Text(stringResource(label), style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Canvas(Modifier.size(QualityIndicatorStyle.DETAIL.dimensions(NetworkQuality.HIGH))) {
+                    drawRect(unmonitored.fill)
+                    drawRect(unmonitored.outline, style = Stroke(width = 1.5.dp.toPx()))
+                }
+                Text(stringResource(R.string.map_outside_monitoring), style = MaterialTheme.typography.bodySmall)
             }
             Text(stringResource(R.string.map_legend_zoom_hint), style = MaterialTheme.typography.bodySmall)
         }

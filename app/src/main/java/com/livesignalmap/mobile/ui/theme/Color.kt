@@ -93,6 +93,8 @@ internal data class HeatmapColors(val high: Color, val medium: Color, val low: C
 
 internal data class StatusColors(val background: Color, val content: Color)
 
+internal data class MapRegionColors(val fill: Color, val outline: Color)
+
 internal data class ChartColors(
     val measurements: Color,
     val mean: Color,
@@ -108,6 +110,7 @@ internal data class SignalColors(
     val mutedOnTint: Color,
     val decorative: Color,
     val heatmap: HeatmapColors,
+    val unmonitoredRegion: MapRegionColors,
     val chart: ChartColors
 )
 
@@ -119,6 +122,7 @@ internal val LightSignalColors = SignalColors(
     mutedOnTint = LightSecondaryText,
     decorative = Color(0xFF94A3B8),
     heatmap = HeatmapColors(Color(0xFF166534), Color(0xFF854D0E), Color(0xFFB91C1C), Color(0xFF475569)),
+    unmonitoredRegion = MapRegionColors(LightRaised, Color(0xFF748398)),
     chart = ChartColors(
         measurements = Color(0xFF1D4ED8),
         mean = LightSecondaryText,
@@ -135,6 +139,7 @@ internal val DarkSignalColors = SignalColors(
     mutedOnTint = DarkSecondaryText,
     decorative = Color(0xFF6B7280),
     heatmap = HeatmapColors(Color(0xFF4ADE80), Color(0xFFFBBF24), Color(0xFFF87171), Color(0xFF9CA3AF)),
+    unmonitoredRegion = MapRegionColors(DarkCard, DarkColorScheme.outlineVariant),
     chart = ChartColors(
         measurements = Color(0xFF93C5FD),
         mean = DarkSecondaryText,

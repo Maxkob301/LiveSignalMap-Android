@@ -195,7 +195,7 @@ class AuditoriumNavigationTest {
     }
 
     @Test
-    fun selectedRoomWithoutServerMappingRemainsVisibleThroughBothRoutes() {
+    fun unmonitoredRoomStaysSelectedWithoutMeasurementActionOnMap() {
         setScreen(listOf(AuditoriumMapRegionDto(42L, "STR20-F1-185", "room-a")))
 
         selectRegion(left = true)
@@ -204,13 +204,11 @@ class AuditoriumNavigationTest {
 
         compose.onNodeWithText("Карта").performClick()
         selectRegion(left = false)
+        compose.onNodeWithText("Вне зоны мониторинга").assertIsDisplayed()
+        compose.onNodeWithText("Измерить скорость").assertDoesNotExist()
         compose.onNodeWithText(measurementTabLabel).performClick()
         selectedRoom("127")
         compose.onNodeWithText("Для выбранного помещения пока нет серверного сопоставления").assertIsDisplayed()
-
-        compose.onNodeWithText("Карта").performClick()
-        compose.onNodeWithText("Измерить скорость").performClick()
-        selectedRoom("127")
     }
 
     @Test
@@ -642,9 +640,10 @@ class AuditoriumNavigationTest {
         check(state.directory.mappings.none { it.regionId == unbound.id })
         tapRoom(third, unbound)
         compose.onNodeWithText("Помещение без номера").assertIsDisplayed()
-        cardText("Для выбранного помещения пока нет серверного сопоставления").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Вне зоны мониторинга").assertIsDisplayed()
+        compose.onNodeWithText("Измерить скорость").assertDoesNotExist()
         saveScreenshot("stage3b-unbound-selected")
-        compose.onNodeWithText("Измерить скорость").performClick()
+        compose.onNodeWithText(measurementTabLabel).performClick()
         compose.onNodeWithText("Измерение скорости").assertIsDisplayed()
         compose.onNodeWithText("Аудитория для нового замера: Помещение без номера").assertIsDisplayed()
         assertEquals(0, requests.size)
@@ -1096,12 +1095,12 @@ class AuditoriumNavigationTest {
                 state.wifi is HeatmapLayerState.Loaded && state.mobile is HeatmapLayerState.Failed
         }
         floor(2).performClick()
-        compose.onNodeWithText("Для этого этажа нет серверных привязок").assertIsDisplayed()
+        compose.onNodeWithText("На этом этаже нет помещений в зоне мониторинга").assertIsDisplayed()
         compose.onNodeWithText("На этом этаже недостаточно данных за выбранный период").assertDoesNotExist()
         networkTab("Мобильная сеть").performClick()
         compose.onNodeWithText("Не удалось загрузить измерения").assertIsDisplayed()
         floor(3).performClick()
-        compose.onNodeWithText("Для этого этажа нет серверных привязок").assertDoesNotExist()
+        compose.onNodeWithText("На этом этаже нет помещений в зоне мониторинга").assertDoesNotExist()
         compose.onNodeWithText("Не удалось загрузить измерения").assertIsDisplayed()
     }
 

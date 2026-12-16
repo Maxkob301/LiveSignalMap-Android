@@ -58,6 +58,7 @@ internal fun AuditoriumInfoPanel(
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val outsideMonitoring = directoryNotice == AuditoriumDirectoryNotice.MISSING
     Surface(
         modifier = modifier.testTag("auditorium_card"),
         shape = MaterialTheme.shapes.large,
@@ -98,7 +99,7 @@ internal fun AuditoriumInfoPanel(
                         .verticalScroll(scroll)
                         .padding(horizontal = SignalSpacing.Small),
                     verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
-                ) {
+                ) cardContent@{
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -112,6 +113,14 @@ internal fun AuditoriumInfoPanel(
                         IconButton(onClick = onClose, modifier = Modifier.size(SignalSpacing.TouchTarget)) {
                             Icon(Icons.Default.Close, contentDescription = stringResource(R.string.map_close_room))
                         }
+                    }
+                    if (outsideMonitoring) {
+                        Text(
+                            stringResource(R.string.map_outside_monitoring),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant
+                        )
+                        return@cardContent
                     }
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         NetworkModeSelector(
@@ -129,7 +138,7 @@ internal fun AuditoriumInfoPanel(
                         val message = when (directoryNotice) {
                             AuditoriumDirectoryNotice.LOADING -> R.string.auditorium_directory_loading
                             AuditoriumDirectoryNotice.FAILED -> R.string.auditorium_directory_failed
-                            AuditoriumDirectoryNotice.MISSING -> R.string.auditorium_directory_missing
+                            AuditoriumDirectoryNotice.MISSING -> R.string.map_outside_monitoring
                         }
                         Text(
                             stringResource(message), style = MaterialTheme.typography.bodyMedium,
@@ -155,7 +164,7 @@ internal fun AuditoriumInfoPanel(
                     }
                 }
             }
-            onMeasure?.let {
+            onMeasure.takeUnless { outsideMonitoring }?.let {
                 Button(
                     onClick = it,
                     contentPadding = PaddingValues(horizontal = SignalSpacing.Medium, vertical = SignalSpacing.Small),

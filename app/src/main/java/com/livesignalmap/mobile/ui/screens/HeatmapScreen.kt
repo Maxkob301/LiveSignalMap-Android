@@ -71,6 +71,9 @@ internal fun HeatmapScreen(
     val floorState = remember(uiState, plan) { uiState.forPlan(plan) }
     val selectedRegionId = selectedRegion?.id
     val mapRegions = floorState.directory.mappings
+    val unmonitoredRegionIds = remember(plan, floorState.directory) {
+        floorState.directory.unmonitoredRegionIds(plan)
+    }
     val wifiData = floorState.wifi.data.orEmpty()
     val mobileData = floorState.mobile.data.orEmpty()
     val activeLayer = if (selectedNetworkMode == NetworkMode.WIFI) floorState.wifi else floorState.mobile
@@ -147,6 +150,7 @@ internal fun HeatmapScreen(
                         selectedRegionId = selectedRegionId,
                         bottomOcclusionPx = if (selectedRegion != null) cardHeight else 0,
                         qualityMarkers = qualityMarkers,
+                        unmonitoredRegionIds = unmonitoredRegionIds,
                         onRegionSelected = changeSelection
                     )
                 }
@@ -156,11 +160,12 @@ internal fun HeatmapScreen(
                         .heightIn(max = noticeHeight).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(SignalSpacing.Small)
                 ) {
-                    val notice = floorState.directory.noticeFor(selectedRegionId)
-                    if (notice != null) {
-                        AuditoriumDirectoryMessage(notice, heatmapViewModel::loadAuditoriumDirectory)
-                    } else if (floorState.directory is AuditoriumDirectoryState.Loaded && mapRegions.isEmpty()) {
-                        SignalNotice(stringResource(R.string.map_floor_no_bindings))
+                    when (val notice = floorState.directory.noticeFor(selectedRegionId)) {
+                        AuditoriumDirectoryNotice.MISSING -> Unit
+                        null -> if (floorState.directory is AuditoriumDirectoryState.Loaded && mapRegions.isEmpty()) {
+                            SignalNotice(stringResource(R.string.map_floor_no_bindings))
+                        }
+                        else -> AuditoriumDirectoryMessage(notice, heatmapViewModel::loadAuditoriumDirectory)
                     }
                     HeatmapStatusPanel(activeLayer, showEmpty = mapRegions.isNotEmpty(), onRetry = heatmapViewModel::loadHeatmap)
                 }

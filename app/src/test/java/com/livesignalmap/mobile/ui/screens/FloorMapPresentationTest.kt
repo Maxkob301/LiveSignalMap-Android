@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Density
+import com.livesignalmap.mobile.data.AppMode
 import com.livesignalmap.mobile.data.model.AuditoriumMapRegionDto
 import com.livesignalmap.mobile.data.model.FloorCoordinates
 import com.livesignalmap.mobile.data.model.FloorPlan
@@ -76,6 +77,42 @@ class FloorMapPresentationTest {
         assertEquals(HeatmapLayerState.Failed<WifiHeatmapAggregate>(), global.forPlan(second).wifi)
         assertEquals(HeatmapLayerState.Loading<MobileHeatmapAggregate>(), global.forPlan(second).mobile)
         assertEquals(AuditoriumDirectoryState.Failed(emptyList()), global.forPlan(second).directory)
+    }
+
+    @Test
+    fun onlyACompleteDirectoryCanMarkRoomsOutsideMonitoringInEitherMode() {
+        val bound = first.regions.single()
+        val unbound = bound.copy(id = "floor-1-unbound")
+        val plan = first.copy(regions = listOf(bound, unbound))
+        val loadingAndFailure = listOf(
+            AuditoriumDirectoryState.Loading(),
+            AuditoriumDirectoryState.Failed(emptyList()),
+            AuditoriumDirectoryState.Loading(bindings),
+            AuditoriumDirectoryState.Failed(bindings)
+        )
+        for (mode in AppMode.entries) {
+            for (directory in loadingAndFailure) {
+                val state = HeatmapUiState(appMode = mode, directory = directory).forPlan(plan)
+                assertTrue(state.directory.unmonitoredRegionIds(plan).isEmpty())
+                if (directory.mappings.isNotEmpty()) {
+                    assertNull(state.directory.noticeFor(bound.id))
+                    val anchors = floorQualityAnchors(plan, state.directory.mappings)
+                    assertEquals(bound.id, anchors.single().region.id)
+                }
+            }
+            val loaded = HeatmapUiState(
+                appMode = mode,
+                directory = AuditoriumDirectoryState.Loaded(bindings),
+                wifi = HeatmapLayerState.Loaded(emptyList())
+            ).forPlan(plan)
+            assertEquals(setOf(unbound.id), loaded.directory.unmonitoredRegionIds(plan))
+            val markers = floorQualityAnchors(plan, loaded.directory.mappings).withQuality(loaded.wifi.data.orEmpty())
+            assertEquals(bound.id, markers.single().anchor.region.id)
+            assertEquals(NetworkQuality.NO_DATA, markers.single().quality)
+        }
+        val emptyDirectory = AuditoriumDirectoryState.Loaded(emptyList())
+        assertEquals(setOf(bound.id, unbound.id), emptyDirectory.unmonitoredRegionIds(plan))
+        assertTrue(emptyDirectory.unmonitoredRegionIds(null).isEmpty())
     }
 
     @Test

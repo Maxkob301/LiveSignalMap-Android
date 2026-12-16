@@ -55,6 +55,7 @@ internal fun InteractiveFloorPlan(
     selectedRegionId: String? = null,
     bottomOcclusionPx: Int = 0,
     qualityMarkers: List<FloorQualityMarker> = emptyList(),
+    unmonitoredRegionIds: Set<String> = emptySet(),
     onRegionSelected: (FloorRegion?) -> Unit = {}
 ) = key(plan.key.buildingKey, plan.key.floor) {
     val currentOnRegionSelected by rememberUpdatedState(onRegionSelected)
@@ -82,6 +83,8 @@ internal fun InteractiveFloorPlan(
 
     val colors = MaterialTheme.colorScheme
     val heatmap = LocalSignalColors.current.heatmap
+    val unmonitored = LocalSignalColors.current.unmonitoredRegion
+    val selectedUnmonitoredFill = colors.primary.copy(alpha = 0.18f).compositeOver(unmonitored.fill)
     val indicatorImages = remember(density.density, heatmap) { QualityIndicatorImages(density, heatmap) }
     val drawings = remember(plan, colors) {
         regions.filter { it.polygon.size >= 3 }.map { region ->
@@ -155,9 +158,19 @@ internal fun InteractiveFloorPlan(
             for ((region, path, bounds, neutral, selectedFill) in drawings) {
                 if (!visible.overlaps(bounds)) continue
                 val selected = region.id == selectedRegionId
-                drawPath(path, if (selected) selectedFill else neutral)
-                drawPath(path, if (selected) colors.primary else colors.outline,
-                    style = if (selected) selectedStroke else regularStroke)
+                val outsideMonitoring = region.id in unmonitoredRegionIds
+                val fill = if (outsideMonitoring) {
+                    if (selected) selectedUnmonitoredFill else unmonitored.fill
+                } else {
+                    if (selected) selectedFill else neutral
+                }
+                val outline = when {
+                    selected -> colors.primary
+                    outsideMonitoring -> unmonitored.outline
+                    else -> colors.outline
+                }
+                drawPath(path, fill)
+                drawPath(path, outline, style = if (selected) selectedStroke else regularStroke)
             }
         }
         occupied.clear()

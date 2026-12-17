@@ -1,14 +1,20 @@
 package com.livesignalmap.mobile.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -16,10 +22,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
+import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.ui.theme.LiveSignalMapTheme
 import com.livesignalmap.mobile.ui.theme.LocalSignalColors
 import com.livesignalmap.mobile.ui.theme.SignalSpacing
@@ -33,7 +41,7 @@ internal fun ScreenHeading(title: String, modifier: Modifier = Modifier, subtitl
             style = MaterialTheme.typography.headlineMedium
         )
         subtitle?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = LocalSignalColors.current.mutedOnTint)
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -43,7 +51,7 @@ internal fun SignalCard(modifier: Modifier = Modifier, content: @Composable Colu
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier.padding(SignalSpacing.Large),
@@ -53,24 +61,40 @@ internal fun SignalCard(modifier: Modifier = Modifier, content: @Composable Colu
     }
 }
 
+internal enum class SignalNoticeTone { INFO, WARNING, ERROR }
+
 @Composable
 internal fun SignalNotice(
     message: String,
     modifier: Modifier = Modifier,
-    isError: Boolean = false,
+    tone: SignalNoticeTone = SignalNoticeTone.INFO,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
+    val colors = MaterialTheme.colorScheme
+    val warning = LocalSignalColors.current.warning
+    val (icon, background, foreground) = when (tone) {
+        SignalNoticeTone.INFO -> Triple(Icons.Default.Info, colors.surfaceContainerHigh, colors.onSurface)
+        SignalNoticeTone.WARNING -> Triple(Icons.Default.Warning, warning.background, warning.content)
+        SignalNoticeTone.ERROR -> Triple(Icons.Default.ErrorOutline, colors.errorContainer, colors.onErrorContainer)
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+        color = background,
+        contentColor = foreground
     ) {
         Column(Modifier.padding(SignalSpacing.Medium)) {
-            Text(message, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Small)) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(SignalSpacing.CompactIcon))
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+            }
             if (actionLabel != null && onAction != null) {
-                TextButton(onClick = onAction) { Text(actionLabel) }
+                TextButton(
+                    onClick = onAction,
+                    modifier = Modifier.heightIn(min = SignalSpacing.TouchTarget),
+                    colors = ButtonDefaults.textButtonColors(contentColor = foreground)
+                ) { Text(actionLabel) }
             }
         }
     }
@@ -83,7 +107,7 @@ internal fun SignalLoading(message: String, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SignalSpacing.Medium)
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(SignalSpacing.Icon), strokeWidth = 2.dp)
+        CircularProgressIndicator(modifier = Modifier.size(SignalSpacing.CompactIcon), strokeWidth = 2.dp)
         Text(message, style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -94,8 +118,8 @@ internal fun SignalLoading(message: String, modifier: Modifier = Modifier) {
 private fun SignalCardPreview() {
     LiveSignalMapTheme {
         SignalCard {
-            ScreenHeading("Измерение скорости", subtitle = "Подключение: Wi-Fi")
-            SignalNotice("Сервер временно недоступен", isError = true)
+            ScreenHeading(stringResource(R.string.measurement_heading), subtitle = stringResource(R.string.measurement_wifi))
+            SignalNotice(stringResource(R.string.map_load_failed), tone = SignalNoticeTone.ERROR)
         }
     }
 }

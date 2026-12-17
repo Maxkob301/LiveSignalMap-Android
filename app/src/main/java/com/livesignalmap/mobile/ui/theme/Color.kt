@@ -4,98 +4,146 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
+private val BrandBlue = Color(0xFF1E3A8A)
+private val LightCard = Color(0xFFF1F5F9)
+private val LightRaised = Color(0xFFE2E8F0)
+private val LightText = Color(0xFF0F172A)
+private val LightSecondaryText = Color(0xFF475569)
+private val DarkBackground = Color(0xFF0A1628)
+private val DarkCard = Color(0xFF152238)
+private val DarkRaised = Color(0xFF1E2D45)
+private val DarkAccent = Color(0xFFBFDBFE)
+private val DarkSecondaryText = Color(0xFF9DA4B0)
+
 internal val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF2563EB),
+    primary = BrandBlue,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0EAFF),
-    onPrimaryContainer = Color(0xFF163C88),
-    secondary = Color(0xFF405873),
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = BrandBlue,
+    secondary = LightSecondaryText,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE7EEF8),
-    onSecondaryContainer = Color(0xFF273D57),
-    tertiary = Color(0xFF38615D),
+    secondaryContainer = LightRaised,
+    onSecondaryContainer = LightText,
+    tertiary = Color(0xFF0F766E),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFDBF0EC),
-    onTertiaryContainer = Color(0xFF204944),
-    background = Color(0xFFF4F6FA),
-    onBackground = Color(0xFF172033),
-    surface = Color.White,
-    onSurface = Color(0xFF172033),
-    surfaceVariant = Color(0xFFEDF2F8),
-    onSurfaceVariant = Color(0xFF64748B),
+    tertiaryContainer = Color(0xFFCCFBF1),
+    onTertiaryContainer = Color(0xFF134E4A),
+    background = Color.White,
+    onBackground = LightText,
+    surface = LightCard,
+    onSurface = LightText,
+    surfaceVariant = LightRaised,
+    onSurfaceVariant = LightSecondaryText,
+    surfaceDim = LightRaised,
+    surfaceBright = Color.White,
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF4F6FA),
-    surfaceContainer = Color(0xFFEDF2F8),
-    surfaceContainerHigh = Color(0xFFE8EEF6),
-    surfaceContainerHighest = Color(0xFFE2E8F0),
-    outline = Color(0xFF728197),
-    outlineVariant = Color(0xFFE2E8F0),
-    error = Color(0xFFB4232D),
+    surfaceContainerLow = LightCard,
+    surfaceContainer = LightCard,
+    surfaceContainerHigh = LightRaised,
+    surfaceContainerHighest = LightRaised,
+    outline = Color(0xFF64748B),
+    outlineVariant = Color(0xFFCBD5E1),
+    error = Color(0xFFB91C1C),
     onError = Color.White,
-    errorContainer = Color(0xFFFFE6E7),
-    onErrorContainer = Color(0xFF84202B),
-    inverseSurface = Color(0xFF273347),
-    inverseOnSurface = Color(0xFFF4F6FA),
-    inversePrimary = Color(0xFFA8C5FF)
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D),
+    inverseSurface = DarkRaised,
+    inverseOnSurface = Color.White,
+    inversePrimary = DarkAccent
 )
 
 internal val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFA8C5FF),
-    onPrimary = Color(0xFF0C3378),
-    primaryContainer = Color(0xFF1F4285),
-    onPrimaryContainer = Color(0xFFDFE9FF),
-    secondary = Color(0xFFB5C9E2),
-    onSecondary = Color(0xFF233850),
-    secondaryContainer = Color(0xFF263B55),
-    onSecondaryContainer = Color(0xFFDCE8F9),
-    tertiary = Color(0xFFA8CDC7),
-    onTertiary = Color(0xFF193C37),
-    tertiaryContainer = Color(0xFF2C504B),
-    onTertiaryContainer = Color(0xFFCAEBE6),
-    background = Color(0xFF101722),
-    onBackground = Color(0xFFE9EFF8),
-    surface = Color(0xFF192333),
-    onSurface = Color(0xFFE9EFF8),
-    surfaceVariant = Color(0xFF26364B),
-    onSurfaceVariant = Color(0xFFB2C0D4),
-    surfaceContainerLowest = Color(0xFF101722),
-    surfaceContainerLow = Color(0xFF192333),
-    surfaceContainer = Color(0xFF202C3E),
-    surfaceContainerHigh = Color(0xFF263347),
-    surfaceContainerHighest = Color(0xFF2C3B50),
-    outline = Color(0xFF899AB0),
-    outlineVariant = Color(0xFF36465C),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690F1A),
-    errorContainer = Color(0xFF54242C),
-    onErrorContainer = Color(0xFFFFDAD6),
-    inverseSurface = Color(0xFFE9EFF8),
-    inverseOnSurface = Color(0xFF253246),
-    inversePrimary = Color(0xFF2563EB)
+    primary = DarkAccent,
+    onPrimary = DarkBackground,
+    primaryContainer = BrandBlue,
+    onPrimaryContainer = Color.White,
+    secondary = DarkSecondaryText,
+    onSecondary = DarkBackground,
+    secondaryContainer = DarkRaised,
+    onSecondaryContainer = Color.White,
+    tertiary = Color(0xFF5EEAD4),
+    onTertiary = DarkBackground,
+    tertiaryContainer = Color(0xFF134E4A),
+    onTertiaryContainer = Color(0xFFCCFBF1),
+    background = DarkBackground,
+    onBackground = Color.White,
+    surface = DarkCard,
+    onSurface = Color.White,
+    surfaceVariant = DarkRaised,
+    onSurfaceVariant = DarkSecondaryText,
+    surfaceDim = DarkBackground,
+    surfaceBright = DarkRaised,
+    surfaceContainerLowest = DarkBackground,
+    surfaceContainerLow = DarkCard,
+    surfaceContainer = DarkCard,
+    surfaceContainerHigh = DarkRaised,
+    surfaceContainerHighest = DarkRaised,
+    outline = Color(0xFF7C879A),
+    outlineVariant = Color(0xFF6B7280),
+    error = Color(0xFFFECACA),
+    onError = Color(0xFF7F1D1D),
+    errorContainer = Color(0xFF7F1D1D),
+    onErrorContainer = Color(0xFFFECACA),
+    inverseSurface = LightRaised,
+    inverseOnSurface = LightText,
+    inversePrimary = BrandBlue
 )
 
-internal object HeatmapColors {
-    val Good = Color(0xFF4CAF50)
-    val Medium = Color(0xFFFFC107)
-    val Poor = Color(0xFFF44336)
-}
+internal data class HeatmapColors(val high: Color, val medium: Color, val low: Color, val neutral: Color)
 
 internal data class StatusColors(val background: Color, val content: Color)
+
+internal data class MapRegionColors(val fill: Color, val outline: Color)
+
+internal data class ChartColors(
+    val measurements: Color,
+    val mean: Color,
+    val movingAverage: Color,
+    val grid: Color
+)
 
 internal data class SignalColors(
     val synced: StatusColors,
     val pending: StatusColors,
-    val mutedOnTint: Color
+    val warning: StatusColors,
+    val selectedNavigationLabel: Color,
+    val mutedOnTint: Color,
+    val decorative: Color,
+    val heatmap: HeatmapColors,
+    val unmonitoredRegion: MapRegionColors,
+    val chart: ChartColors
 )
 
 internal val LightSignalColors = SignalColors(
     synced = StatusColors(Color(0xFFE3F4E9), Color(0xFF11623C)),
     pending = StatusColors(Color(0xFFFFEFCF), Color(0xFF754600)),
-    mutedOnTint = Color(0xFF52627A)
+    warning = StatusColors(Color(0xFFFFEFCF), Color(0xFF754600)),
+    selectedNavigationLabel = BrandBlue,
+    mutedOnTint = LightSecondaryText,
+    decorative = Color(0xFF94A3B8),
+    heatmap = HeatmapColors(Color(0xFF166534), Color(0xFF854D0E), Color(0xFFB91C1C), Color(0xFF475569)),
+    unmonitoredRegion = MapRegionColors(LightRaised, Color(0xFF748398)),
+    chart = ChartColors(
+        measurements = Color(0xFF1D4ED8),
+        mean = LightSecondaryText,
+        movingAverage = Color(0xFF0F766E),
+        grid = Color(0xFFCBD5E1)
+    )
 )
 
 internal val DarkSignalColors = SignalColors(
     synced = StatusColors(Color(0xFF1A3D31), Color(0xFFA9E2C2)),
     pending = StatusColors(Color(0xFF47341C), Color(0xFFFFD992)),
-    mutedOnTint = Color(0xFFB2C0D4)
+    warning = StatusColors(Color(0xFF47341C), Color(0xFFFFD992)),
+    selectedNavigationLabel = Color.White,
+    mutedOnTint = DarkSecondaryText,
+    decorative = Color(0xFF6B7280),
+    heatmap = HeatmapColors(Color(0xFF4ADE80), Color(0xFFFBBF24), Color(0xFFF87171), Color(0xFF9CA3AF)),
+    unmonitoredRegion = MapRegionColors(DarkCard, DarkColorScheme.outlineVariant),
+    chart = ChartColors(
+        measurements = Color(0xFF93C5FD),
+        mean = DarkSecondaryText,
+        movingAverage = Color(0xFF5EEAD4),
+        grid = Color(0xFF6B7280)
+    )
 )

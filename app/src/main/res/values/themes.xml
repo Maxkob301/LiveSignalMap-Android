@@ -1,5 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.LiveSignalMap" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.LiveSignalMap" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.LiveSignalMap.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/brand_splash_icon</item>
+        <item name="windowSplashScreenAnimationDuration">360</item>
+        <item name="postSplashScreenTheme">@style/Theme.LiveSignalMap</item>
+    </style>
+    <style name="Theme.LiveSignalMap.Starting.Light">
+        <item name="windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+    <style name="Theme.LiveSignalMap.Starting.Dark">
+        <item name="windowSplashScreenBackground">#0A1628</item>
+    </style>
+    <color name="splash_background">#FFFFFF</color>
+    <item type="drawable" name="brand_splash_icon">@drawable/brand_splash</item>
 </resources>

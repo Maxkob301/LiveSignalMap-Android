@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.livesignalmap.mobile.R
 import com.livesignalmap.mobile.ui.components.SignalNotice
+import com.livesignalmap.mobile.ui.components.SignalNoticeTone
 
 @Composable
 internal fun AuditoriumDirectoryMessage(notice: AuditoriumDirectoryNotice, onRetry: () -> Unit) {
@@ -12,11 +13,15 @@ internal fun AuditoriumDirectoryMessage(notice: AuditoriumDirectoryNotice, onRet
         AuditoriumDirectoryNotice.FAILED -> R.string.auditorium_directory_failed
         AuditoriumDirectoryNotice.MISSING -> R.string.auditorium_directory_missing
     }
-    val failed = notice == AuditoriumDirectoryNotice.FAILED
+    val tone = when (notice) {
+        AuditoriumDirectoryNotice.LOADING -> SignalNoticeTone.INFO
+        AuditoriumDirectoryNotice.FAILED -> SignalNoticeTone.ERROR
+        AuditoriumDirectoryNotice.MISSING -> SignalNoticeTone.WARNING
+    }
     SignalNotice(
         message = stringResource(message),
-        isError = failed,
-        actionLabel = if (failed) stringResource(R.string.auditorium_directory_retry) else null,
+        tone = tone,
+        actionLabel = if (notice == AuditoriumDirectoryNotice.FAILED) stringResource(R.string.auditorium_directory_retry) else null,
         onAction = onRetry
     )
 }

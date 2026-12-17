@@ -6,6 +6,8 @@ import android.provider.Settings
 import androidx.room.Room
 import androidx.work.WorkManager
 import com.livesignalmap.mobile.data.AppModeStore
+import com.livesignalmap.mobile.data.AppMode
+import com.livesignalmap.mobile.data.LaunchPreferences
 import com.livesignalmap.mobile.data.MLabConsentStore
 import com.livesignalmap.mobile.data.MLabMeasurementQuota
 import com.livesignalmap.mobile.data.local.AppDatabase
@@ -34,15 +36,28 @@ import com.livesignalmap.mobile.data.sync.SyncStateFile
 import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class LiveSignalMapApplication : Application() {
     private val appSettings by lazy { getSharedPreferences("app_settings", MODE_PRIVATE) }
+    internal val launchPreferences by lazy {
+        LaunchPreferences(appSettings) { getDatabasePath("livesignalmap.db").exists() }
+    }
+    private val onboardingPending by lazy { MutableStateFlow(launchPreferences.needsOnboarding) }
+    internal val showOnboarding by lazy { onboardingPending.asStateFlow() }
 
     val appMode by lazy {
         AppModeStore(
             read = { appSettings.getString("app_mode", null) },
-            persist = { appSettings.edit().putString("app_mode", it).apply() }
+            persist = {
+                if (appSettings.getString("app_mode", null) != it) {
+                    appSettings.edit().putString("app_mode", it).apply()
+                }
+            }
         )
     }
     val mLabConsent by lazy {
@@ -105,6 +120,35 @@ class LiveSignalMapApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (canSyncMeasurements()) startMeasurementSync()
+    }
+
+    internal fun canSyncMeasurements(): Boolean =
+        !onboardingPending.value && appMode.selection.value.mode == AppMode.MAIN
+
+    internal suspend fun completeOnboarding(mode: AppMode): Boolean = withContext(NonCancellable) {
+        if (!withContext(Dispatchers.IO) { launchPreferences.saveOnboarding(mode) }) return@withContext false
+        appMode.select(mode)
+        onboardingPending.value = false
+        if (canSyncMeasurements()) startMeasurementSync()
+        true
+    }
+
+    internal fun selectMode(mode: AppMode) {
+        if (appMode.selection.value.mode == mode) return
+        appMode.select(mode)
+        if (canSyncMeasurements()) {
+            startMeasurementSync()
+        } else {
+            val workManager = WorkManager.getInstance(this)
+            for (name in listOf(MeasurementSyncWork.QUEUE, MeasurementSyncWork.WAKE,
+                MeasurementSyncWork.QUOTA_WAKE, MeasurementSyncWork.RECOVERY)) {
+                workManager.cancelUniqueWork(name)
+            }
+        }
+    }
+
+    private fun startMeasurementSync() {
         measurementSyncWork.installRecovery()
         measurementSyncWork.enqueue()
     }

@@ -133,6 +133,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
+    implementation("androidx.core:core-splashscreen:1.2.0")
     implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.kotlinx.coroutines.test)
     implementation("com.squareup.retrofit2:retrofit:2.11.0")

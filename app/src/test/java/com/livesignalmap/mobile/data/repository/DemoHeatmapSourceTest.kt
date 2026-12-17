@@ -4,7 +4,9 @@ import com.livesignalmap.mobile.data.FloorMapLoader
 import com.livesignalmap.mobile.data.FloorPlanCatalog
 import com.livesignalmap.mobile.domain.model.MeasurementPeriod
 import com.livesignalmap.mobile.ui.mapper.HeatmapColorMapper
-import com.livesignalmap.mobile.ui.theme.HeatmapColors
+import com.livesignalmap.mobile.ui.mapper.NetworkQuality
+import com.livesignalmap.mobile.ui.screens.floorQualityAnchors
+import com.livesignalmap.mobile.ui.screens.withQuality
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -62,23 +64,30 @@ class DemoHeatmapSourceTest {
         assertEquals(359, snapshot.directory.map { it.regionId }.distinct().size)
         assertEquals(297, snapshot.directory.map { it.roomCode }.distinct().size)
         assertTrue(snapshot.directory.all { it.regionId in floorsByRegion })
-        val wifi = HeatmapColorMapper.forAggregates(snapshot.wifi, snapshot.directory)
-        val mobile = HeatmapColorMapper.forAggregates(snapshot.mobile.filter { it.operator == null }, snapshot.directory)
-        val qualityColors = setOf(HeatmapColors.Good, HeatmapColors.Medium, HeatmapColors.Poor)
+        val overallMobile = snapshot.mobile.filter { it.operator == null }
+        val wifi = snapshot.wifi.associate { it.auditoriumId to HeatmapColorMapper.classify(it) }
+        val mobile = overallMobile.associate { it.auditoriumId to HeatmapColorMapper.classify(it) }
+        val categories = NetworkQuality.entries.toSet() - NetworkQuality.NO_DATA
         for (floor in 1..4) {
             val regions = snapshot.directory.filter { floorsByRegion[it.regionId] == floor }
-            assertEquals(qualityColors, regions.mapNotNull { wifi[it.regionId] }.toSet())
-            assertEquals(qualityColors, regions.mapNotNull { mobile[it.regionId] }.toSet())
-            assertTrue(regions.any { it.regionId !in wifi })
-            assertTrue(regions.any { it.regionId !in mobile })
-            assertTrue(regions.any { wifi[it.regionId] != mobile[it.regionId] })
+            assertEquals(categories, regions.mapNotNull { wifi[it.auditoriumId] }.toSet())
+            assertEquals(categories, regions.mapNotNull { mobile[it.auditoriumId] }.toSet())
+            assertTrue(regions.any { it.auditoriumId !in wifi })
+            assertTrue(regions.any { it.auditoriumId !in mobile })
+            assertTrue(regions.any { wifi[it.auditoriumId] != mobile[it.auditoriumId] })
+            val anchors = floorQualityAnchors(catalog.plans.values.single { it.key.floor == floor }, regions)
+            assertEquals(NetworkQuality.entries.toSet(), anchors.withQuality(snapshot.wifi).map { it.quality }.toSet())
+            assertEquals(NetworkQuality.entries.toSet(), anchors.withQuality(overallMobile).map { it.quality }.toSet())
         }
         val segments = snapshot.directory.filter { it.roomCode == "STR20-F2-R-1xs" }
         assertEquals(3, segments.size)
         val roomId = segments.map { it.auditoriumId }.distinct().single()
         assertEquals("№6", snapshot.wifi.single { it.auditoriumId == roomId }.auditoriumName)
         assertEquals("№6", snapshot.mobile.single { it.auditoriumId == roomId && it.operator == null }.auditoriumName)
-        assertTrue(segments.map { wifi[it.regionId] }.distinct().single() in qualityColors)
-        assertTrue(segments.map { mobile[it.regionId] }.distinct().single() in qualityColors)
+        val multipart = floorQualityAnchors(catalog.plans.values.single { it.key.floor == 2 }, segments)
+        assertEquals(roomId, multipart.single().auditoriumId)
+        assertEquals(wifi[roomId], multipart.withQuality(snapshot.wifi).single().quality)
+        assertEquals(mobile[roomId], multipart.withQuality(overallMobile).single().quality)
+        assertTrue(wifi[roomId] in categories && mobile[roomId] in categories)
     }
 }

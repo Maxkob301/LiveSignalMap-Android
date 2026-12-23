@@ -498,9 +498,12 @@ class MeasurementSynchronizerTest {
     @Test
     fun queueIsBoundedAndOnlyIncludesVerifiedPendingMeasurements() = runBlocking {
         val unverified = add(99).copy(capturedByApp = false)
-        val unknownLocation = add(98).copy(campusLocationStatus = null)
+        val missingLocation = add(98).copy(campusLocationStatus = null)
         val local = add(97).copy(syncStatus = LOCAL_ONLY)
-        listOf(unverified, unknownLocation, local).forEach { dao.rows[it.id] = it }
+        val unknownLocation = add(96).copy(campusLocationStatus = CampusLocationStatus.UNKNOWN)
+        val outside = add(95).copy(campusLocationStatus = CampusLocationStatus.OUTSIDE)
+        val excluded = listOf(unverified, missingLocation, local, unknownLocation, outside)
+        excluded.forEach { dao.rows[it.id] = it }
         val real = (1..9).map { add(it) }
         real.forEach { server.enqueue(receipt(it, 200, null)) }
 
@@ -508,7 +511,7 @@ class MeasurementSynchronizerTest {
         assertEquals(8, server.requestCount)
         assertNull(newSynchronizer().drain())
         assertEquals(9, server.requestCount)
-        listOf(unverified, unknownLocation, local).forEach { assertEquals(it, dao[it]) }
+        excluded.forEach { assertEquals(it, dao[it]) }
     }
 
     @Test

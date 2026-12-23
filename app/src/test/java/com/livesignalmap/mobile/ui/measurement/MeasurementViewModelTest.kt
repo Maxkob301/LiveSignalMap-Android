@@ -23,6 +23,7 @@ import com.livesignalmap.mobile.domain.service.MeasurementMetadataSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -1345,14 +1346,20 @@ class MeasurementViewModelTest {
     }
 
     @Test
-    fun insideThatExpiresDuringMetadataCaptureRequiresConsentBeforeSpeedTest() = runTest {
-        checkCampusLocation = { CampusLocationCheck(CampusLocationStatus.INSIDE, null, 15_000) }
+    fun expiredInsideIsRecheckedOnceAndStillStaleRequiresLocalConsent() = runTest {
+        var locationCalls = 0
+        var quotaWrites = 0
+        checkCampusLocation = {
+            locationCalls++
+            assertEquals(0, quotaWrites)
+            CampusLocationCheck(CampusLocationStatus.INSIDE, null, 15_000)
+        }
         metadataSource.prepare = {
             elapsedTimeMillis = 15_001
             it.recordWifi("aa:bb:cc:dd:ee:ff", null)
         }
         var calls = 0
-        recreateViewModel {
+        recreateViewModel(mLabQuota = MLabMeasurementQuota(persist = { quotaWrites++ })) {
             calls++
             SpeedTestResult(50.0, 10.0, null)
         }
@@ -1360,13 +1367,137 @@ class MeasurementViewModelTest {
         viewModel.startMeasurement()
         runCurrent()
         assertEquals(0, calls)
+        assertEquals(2, locationCalls)
+        assertEquals(0, quotaWrites)
         val confirmation = viewModel.speedTestState.value as SpeedTestState.ConfirmLocal
         assertEquals(LocalOnlyReason.LOCATION_STALE, confirmation.check.reason)
         viewModel.confirmLocalMeasurement()
         runCurrent()
 
         assertEquals(1, calls)
+        assertEquals(2, locationCalls)
+        assertEquals(1, quotaWrites)
         assertEquals(MeasurementSyncStatus.LOCAL_ONLY, repository.measurements.first().single().syncStatus)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
+    }
+
+    @Test
+    fun recheckCanRefreshInsideBeforeQuotaAndQueueResult() = runTest {
+        var locationCalls = 0
+        var quotaWrites = 0
+        checkCampusLocation = {
+            assertEquals(0, quotaWrites)
+            locationCalls++
+            CampusLocationCheck(CampusLocationStatus.INSIDE, null, elapsedTimeMillis + 15_000)
+        }
+        metadataSource.prepare = {
+            elapsedTimeMillis = 15_001
+            it.recordWifi("aa:bb:cc:dd:ee:ff", null)
+        }
+        recreateViewModel(mLabQuota = MLabMeasurementQuota(persist = { quotaWrites++ })) {
+            assertEquals(2, locationCalls)
+            assertEquals(1, quotaWrites)
+            SpeedTestResult(50.0, 10.0, null)
+        }
+
+        viewModel.startMeasurement()
+        runCurrent()
+
+        assertEquals(CampusLocationStatus.INSIDE, repository.getPendingMeasurements().single().campusLocationStatus)
+    }
+
+    @Test
+    fun networkCallbackDuringRecheckCancelsItWithoutReservingQuota() = runTest {
+        var locationCalls = 0
+        var quotaWrites = 0
+        var cancelled = false
+        checkCampusLocation = {
+            if (++locationCalls == 1) {
+                CampusLocationCheck(CampusLocationStatus.INSIDE, null, 15_000)
+            } else {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }
+        }
+        metadataSource.prepare = { elapsedTimeMillis = 15_001 }
+        recreateViewModel(mLabQuota = MLabMeasurementQuota(persist = { quotaWrites++ })) {
+            error("The measurement must not start")
+        }
+        viewModel.startMeasurement()
+        runCurrent()
+        assertEquals(2, locationCalls)
+        assertEquals(SpeedTestState.CheckingLocation, viewModel.speedTestState.value)
+
+        networkMonitor.updateState(networkMonitor.networkState.value.copy(networkId = 102))
+        runCurrent()
+
+        assertTrue(cancelled)
+        assertNetworkChangedError()
+        assertEquals(0, quotaWrites)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun quotaChecksLiveNetworkAfterRecheckEvenIfCallbackIsDelayed() = runTest {
+        var locationCalls = 0
+        var quotaWrites = 0
+        var measurements = 0
+        val original = networkMonitor.networkState.value
+        checkCampusLocation = {
+            locationCalls++
+            CampusLocationCheck(CampusLocationStatus.INSIDE, null, elapsedTimeMillis + 15_000)
+        }
+        metadataSource.prepare = { elapsedTimeMillis = 15_001 }
+        val quota = MLabMeasurementQuota(
+            read = {
+                assertEquals(2, locationCalls)
+                // The synchronous snapshot has changed, but the observer still has the old network.
+                networkMonitor.setSnapshotOverride(original.copy(networkId = 102))
+                null
+            },
+            persist = { quotaWrites++ },
+            io = StandardTestDispatcher(testScheduler)
+        )
+        recreateViewModel(mLabQuota = quota) {
+            measurements++
+            SpeedTestResult(50.0, 10.0, null)
+        }
+        viewModel.startMeasurement()
+        runCurrent()
+
+        assertEquals(original, networkMonitor.networkState.value)
+        assertNetworkChangedError()
+        assertEquals(0, measurements)
+        assertEquals(0, quotaWrites)
+        assertTrue(repository.measurements.first().isEmpty())
+    }
+
+    @Test
+    fun refreshedInsideInDemoStillSavesOnlyLocally() = runTest {
+        var locationCalls = 0
+        checkCampusLocation = {
+            locationCalls++
+            CampusLocationCheck(CampusLocationStatus.INSIDE, null, elapsedTimeMillis + 15_000)
+        }
+        metadataSource.prepare = {
+            elapsedTimeMillis = 15_001
+            it.recordWifi("aa:bb:cc:dd:ee:ff", null)
+        }
+        val mode = AppModeStore()
+        mode.select(AppMode.DEMO)
+        recreateViewModel(appMode = mode) { SpeedTestResult(50.0, 10.0, null) }
+        viewModel.startMeasurement()
+        runCurrent()
+
+        assertEquals(2, locationCalls)
+        val saved = repository.measurements.first().single()
+        assertEquals(CampusLocationStatus.INSIDE, saved.campusLocationStatus)
+        assertEquals(MeasurementSyncStatus.LOCAL_ONLY, saved.syncStatus)
+        assertEquals(LocalOnlyReason.DEMO_MODE, saved.localOnlyReason)
+        assertTrue(repository.getPendingMeasurements().isEmpty())
     }
 
     @Test

@@ -15,6 +15,7 @@ import com.livesignalmap.mobile.domain.service.NetworkMonitor
 import com.livesignalmap.mobile.domain.service.CampusLocationChecker
 import com.livesignalmap.mobile.domain.model.CampusLocationCheck
 import com.livesignalmap.mobile.domain.model.CampusLocationStatus
+import com.livesignalmap.mobile.domain.model.LocalOnlyReason
 import com.livesignalmap.mobile.domain.service.SpeedTestService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -142,8 +143,10 @@ class MeasurementViewModel(
                 awaitMLabConsent()
                 ensureActive()
                 _speedTestState.value = SpeedTestState.CheckingLocation
-                val location = campusLocationChecker.check().at(elapsedMillis())
-                confirmLocalIfNeeded(location)
+                val location = campusLocationChecker.check()
+                if (location.status != CampusLocationStatus.INSIDE) {
+                    confirmLocalIfNeeded(location.at(elapsedMillis()))
+                }
                 ensureActive()
 
                 val initialState =
@@ -174,14 +177,21 @@ class MeasurementViewModel(
                 ) {
                     metadataSource.withSession(initialState) { session ->
                         currentCoroutineContext().ensureActive()
-                        val currentLocation = location.at(elapsedMillis())
+                        var currentLocation = location.at(elapsedMillis())
                         if (location.status == CampusLocationStatus.INSIDE) {
+                            if (currentLocation.reason == LocalOnlyReason.LOCATION_STALE) {
+                                _speedTestState.value = SpeedTestState.CheckingLocation
+                                currentLocation = campusLocationChecker.check().at(elapsedMillis())
+                            }
                             confirmLocalIfNeeded(currentLocation)
                             _speedTestState.value = SpeedTestState.Running
                         }
                         currentCoroutineContext().ensureActive()
                         val startedAt = now()
-                        val speedTest = mLabQuota.measure(speedTestService::measure)
+                        val speedTest = mLabQuota.measure(
+                            beforeReserve = { networkGuard.requireCurrentNetwork(initialState) },
+                            start = speedTestService::measure
+                        )
                         currentCoroutineContext().ensureActive()
                         LiveSignalMeasurementResult(
                             speedTest = speedTest,

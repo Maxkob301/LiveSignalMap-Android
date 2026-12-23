@@ -682,6 +682,10 @@ private fun localOnlyReasonText(reason: LocalOnlyReason): String = stringResourc
         LocalOnlyReason.LOCATION_TIMEOUT -> R.string.measurement_location_timeout
         LocalOnlyReason.LOCATION_STALE -> R.string.measurement_location_stale
         LocalOnlyReason.LOCATION_ACCURACY -> R.string.measurement_location_accuracy
+        LocalOnlyReason.LOCATION_PROVIDER_UNAVAILABLE -> R.string.measurement_location_provider_unavailable
+        LocalOnlyReason.LOCATION_NO_COORDINATES -> R.string.measurement_location_no_coordinates
+        LocalOnlyReason.LOCATION_NEAR_BOUNDARY -> R.string.measurement_location_near_boundary
+        LocalOnlyReason.LOCATION_CONFLICT -> R.string.measurement_location_conflict
         LocalOnlyReason.NETWORK_METADATA -> R.string.measurement_network_metadata_missing
         LocalOnlyReason.INVALID_SPEEDS -> R.string.measurement_invalid_speeds
         LocalOnlyReason.DEMO_MODE -> R.string.measurement_demo_local

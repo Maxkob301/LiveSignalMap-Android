@@ -182,7 +182,11 @@
     <string name="measurement_location_unavailable">Устройство не предоставило координаты.</string>
     <string name="measurement_location_timeout">Устройство не успело определить местоположение.</string>
     <string name="measurement_location_stale">Данные местоположения устарели к началу замера.</string>
-    <string name="measurement_location_accuracy">Точности местоположения недостаточно, чтобы определить, с какой стороны границы корпуса вы находитесь.</string>
+    <string name="measurement_location_accuracy">Полученная оценка местоположения недостаточно точна.</string>
+    <string name="measurement_location_provider_unavailable">Нет доступных источников местоположения.</string>
+    <string name="measurement_location_no_coordinates">Источники местоположения не вернули координаты.</string>
+    <string name="measurement_location_near_boundary">С учётом погрешности координат невозможно определить, с какой стороны границы кампуса вы находитесь.</string>
+    <string name="measurement_location_conflict">Источники местоположения дали противоречивые оценки относительно границы кампуса.</string>
     <string name="measurement_network_metadata_missing">Для публикации не хватает сведений о сети или аудитории.</string>
     <string name="measurement_invalid_speeds">Скорость выходит за допустимые для публикации пределы.</string>
     <string name="measurement_history_empty">История пока пуста</string>

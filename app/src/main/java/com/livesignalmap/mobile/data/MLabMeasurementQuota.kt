@@ -17,12 +17,14 @@ class MLabMeasurementQuota(
 ) {
     private var starts: List<Long>? = null
 
-    internal suspend fun <T> measure(start: suspend () -> T): T = withContext(io) {
-        reserve()
+    internal suspend fun <T> measure(start: suspend () -> T): T = measure({}, start)
+
+    internal suspend fun <T> measure(beforeReserve: () -> Unit, start: suspend () -> T): T = withContext(io) {
+        reserve(beforeReserve)
         start()
     }
 
-    internal suspend fun reserve() {
+    internal suspend fun reserve(beforeReserve: () -> Unit = {}) {
         val context = currentCoroutineContext()
         synchronized(this) {
             context.ensureActive()
@@ -35,6 +37,7 @@ class MLabMeasurementQuota(
             }
 
             val updated = active + now
+            beforeReserve()
             context.ensureActive()
             persist((listOf(bootCount?.toLong() ?: UNKNOWN_BOOT, now) + updated).joinToString(","))
             starts = updated

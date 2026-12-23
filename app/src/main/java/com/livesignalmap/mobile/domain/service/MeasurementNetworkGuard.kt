@@ -51,7 +51,7 @@ class MeasurementNetworkGuard(
 
             ensureActive()
 
-            verifyFinalState(initialState)
+            requireCurrentNetwork(initialState)
 
             ensureActive()
 
@@ -62,10 +62,8 @@ class MeasurementNetworkGuard(
         }
     }
 
-    private fun verifyFinalState(initialState: NetworkState) {
-        val finalState = captureConsistentState()
-
-        if (finalState != initialState) {
+    internal fun requireCurrentNetwork(expected: NetworkState) {
+        if (captureConsistentState() != expected) {
             throw NetworkChangedException()
         }
     }

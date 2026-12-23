@@ -76,7 +76,7 @@ internal object StromynkaCampusZone {
         }
         if (!fix.accuracyMeters.isFinite() || fix.accuracyMeters <= 0 ||
             fix.accuracyMeters > MAX_ACCURACY_METERS ||
-            fix.latitude !in -90.0..90.0 || fix.longitude !in -180.0..180.0
+            !fix.hasValidCoordinates()
         ) {
             return CampusLocationCheck.unknown(LocalOnlyReason.LOCATION_ACCURACY)
         }
@@ -84,8 +84,8 @@ internal object StromynkaCampusZone {
         val point = project(fix.latitude, fix.longitude)
         // Android сообщает радиус точности с вероятностью 68%. Добавляем запас к радиусу и контуру.
         val uncertainty = 2 * fix.accuracyMeters + MAP_MARGIN_METERS
-        if (edges.any { (a, b) -> point.distanceToSegment(a, b) <= uncertainty }) {
-            return CampusLocationCheck.unknown(LocalOnlyReason.LOCATION_ACCURACY)
+        if (distanceToBoundary(point) <= uncertainty) {
+            return CampusLocationCheck.unknown(LocalOnlyReason.LOCATION_NEAR_BOUNDARY)
         }
 
         val inside = edges.count { (a, b) -> point.crosses(a, b) } % 2 == 1
@@ -95,6 +95,17 @@ internal object StromynkaCampusZone {
             validUntilMillis = fix.elapsedMillis + MAX_FIX_AGE_MILLIS
         )
     }
+
+    fun boundaryDistanceMeters(fix: CampusFix): Double? =
+        fix.takeIf { it.hasValidCoordinates() }?.let {
+            distanceToBoundary(project(it.latitude, it.longitude))
+        }
+
+    private fun CampusFix.hasValidCoordinates() =
+        latitude in -90.0..90.0 && longitude in -180.0..180.0
+
+    private fun distanceToBoundary(point: Point) =
+        edges.minOf { (a, b) -> point.distanceToSegment(a, b) }
 
     private fun project(latitude: Double, longitude: Double) = Point(
         x = (longitude - CENTER_LONGITUDE) * metersPerLongitudeDegree,
